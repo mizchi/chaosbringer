@@ -39,7 +39,7 @@ description: >-
 # name. Entries are written only by runs of this repo's workflows, and a pull
 # request can read main's entries but cannot write them.
 #
-# Playwright runs from the repo root: the workspace's node-linker is hoisted,
+# Playwright runs from the repo root: the workspace's nodeLinker is hoisted,
 # so the root's playwright is the one every package runs (one version in the
 # lockfile). A package that ever gets its own would need its directory here.
 #

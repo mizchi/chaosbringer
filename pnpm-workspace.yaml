@@ -1,3 +1,11 @@
+# Hoisted: one node_modules at the root, so the root's playwright is the one
+# every package runs (see .github/actions/install-playwright).
+nodeLinker: hoisted
+# Packages allowed to run install scripts. workerd ships its binary through an
+# optional platform package, so its postinstall is not needed.
+allowBuilds:
+  esbuild: true
+  workerd: false
 packages:
   - "packages/*"
   - "examples/*"
