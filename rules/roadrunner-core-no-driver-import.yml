@@ -1,0 +1,31 @@
+id: roadrunner-core-no-driver-import
+language: TypeScript
+severity: error
+message: The roadrunner core must stay runtime-neutral (importable in a Worker). Import node:*, playwright* or puppeteer* only from an adapter entry (src/playwright, src/cdp).
+note: Scanned paths are packages/roadrunner/src/index.ts and packages/roadrunner/src/core (see scripts/check-boundaries.mjs). Driver types reach the core only through generic parameters such as PageHandle<NativePage>.
+rule:
+  any:
+    # import ... from "x" / import "x" / import type ... / import x = require("x")
+    - kind: import_statement
+      has:
+        stopBy: end
+        kind: string
+        regex: "^['\"](?:node:|@?playwright|puppeteer)"
+    # export ... from "x" / export * from "x"
+    - kind: export_statement
+      has:
+        field: source
+        regex: "^['\"](?:node:|@?playwright|puppeteer)"
+    # import("x") / require("x")
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            any:
+              - kind: import
+              - regex: "^require$"
+        - has:
+            field: arguments
+            has:
+              kind: string
+              regex: "^['\"](?:node:|@?playwright|puppeteer)"

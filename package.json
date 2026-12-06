@@ -17,7 +17,8 @@
     "check:skill-docs": "pnpm -F chaosbringer exec tsx ../../scripts/check-skill-docs.mjs",
     "check:workflow-shell": "node scripts/check-workflow-shell.mjs",
     "check:publish": "node scripts/check-publish-deps.mjs",
-    "check:engines": "node scripts/check-engines.mjs"
+    "check:engines": "node scripts/check-engines.mjs",
+    "check:boundaries": "node scripts/check-boundaries.mjs --self-test && node scripts/check-boundaries.mjs"
   },
   "devDependencies": {
     "vite": "catalog:",
