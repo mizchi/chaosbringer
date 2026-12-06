@@ -46,6 +46,8 @@ export const REGRESS_SPAN_METRICS: readonly RegressSpanMetric[] = [
   // keeps gating as it always has.
   { key: "droppedFrames", label: "frames.droppedFrames", get: (s) => s.frames?.droppedFrames, floor: 2 },
   { key: "longestFrameMs", label: "frames.longestFrameMs", get: (s) => s.frames?.longestFrameMs, floor: 16 },
+  // Same floor as the CLS vital: a 0.01 move is the smallest one CLS reports.
+  { key: "layoutShift", label: "layoutShift.score", get: (s) => s.layoutShift?.score, floor: 0.01 },
 ];
 
 /** The web-vitals compared, in print order, with their absolute floors. */

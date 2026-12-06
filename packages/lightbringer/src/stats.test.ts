@@ -13,6 +13,7 @@ import {
   percentile,
   spanMedians,
   stat,
+  MEDIAN_DIGITS,
   type RunReport,
 } from "./stats";
 import type { SpanReport } from "./report-types";
@@ -96,7 +97,33 @@ describe("stat", () => {
   });
 });
 
+describe("stat digits", () => {
+  it("rounds to the requested decimals and defaults to one", () => {
+    expect(stat([0.012, 0.034, 0.05], 4).median).toBe(0.034);
+    expect(stat([1.26]).median).toBe(1.3);
+    expect(median([0.012, 0.034], 4)).toBe(0.023);
+    expect(MEDIAN_DIGITS.layoutShift).toBe(4);
+  });
+});
+
 describe("aggregateRuns", () => {
+  const ls = (score: number) => ({ score, count: 1, inputExcludedCount: 0, maxValue: score, sources: [] });
+  it("aggregates layoutShift.score, counting a run without it as 0, and leaves it out when no run has it", () => {
+    const agg = aggregateRuns("s", [run([span("a", { layoutShift: ls(0.2) })]), run([span("a")]), run([span("a", { layoutShift: ls(0.4) })])]);
+    expect(agg.spans[0]!.layoutShift!.score).toMatchObject({ median: 0.2, min: 0, max: 0.4, n: 3 });
+    expect(aggregateRuns("s", [run([span("a")])]).spans[0]!.layoutShift).toBeUndefined();
+  });
+
+  it("keeps sub-0.1 layoutShift medians", () => {
+    const agg = aggregateRuns("s", [0.02, 0.03, 0.04].map((v) => run([span("a", { layoutShift: ls(v) })])));
+    expect(agg.spans[0]!.layoutShift!.score.median).toBe(0.03);
+  });
+
+  it("gates a layoutShift budget on the median score", () => {
+    const agg = aggregateRuns("s", [run([span("a", { layoutShift: ls(0.3), budget: { layoutShift: 0.1 } })])]);
+    expect(checkMedianBudgets(agg).violations).toEqual(["s / a.layoutShift median=0.3 > budget 0.1"]);
+  });
+
   it("matches spans by name in first-seen order and aggregates vitals", () => {
     const agg = aggregateRuns("s", [
       run([span("a", { durationMs: 10 }), span("b")], { LCP: 100 }),
@@ -136,6 +163,7 @@ describe("aggregateRuns", () => {
       "memory",
       "interaction",
       "frames",
+      "layoutShift",
       "budget",
     ]);
   });

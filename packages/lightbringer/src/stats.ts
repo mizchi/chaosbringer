@@ -5,7 +5,6 @@
 //
 // A single run is noisy (JIT / cache / GC), so everything here reads medians:
 // regression checks, before/after comparisons and budget gates.
-import { round } from "./analyze/util";
 import { BUDGET_METRIC } from "./report-types";
 import type { Budget, BudgetMetric, PerfReport, SpanReport, VitalsBudget } from "./report-types";
 
@@ -18,12 +17,21 @@ export function percentile(sorted: readonly number[], p: number): number {
   return sorted[i]!;
 }
 
-/** Median rounded to one decimal (mean of the middle two for an even count); 0 when empty. */
-export function median(values: readonly number[]): number {
+/** Round to `digits` decimals; 1 is exactly `round` (every report number). */
+function roundTo(n: number, digits: number): number {
+  const f = 10 ** digits;
+  return Math.round(n * f) / f;
+}
+
+/**
+ * Median rounded to `digits` decimals (default 1; mean of the middle two for an
+ * even count); 0 when empty.
+ */
+export function median(values: readonly number[], digits = 1): number {
   if (values.length === 0) return 0;
   const s = [...values].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
-  return round(s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2);
+  return roundTo(s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2, digits);
 }
 
 /**
@@ -51,18 +59,24 @@ export function isNoisy(med: number, p25: number, p75: number): boolean {
   return med > NOISY_MIN_MEDIAN && (p75 - p25) / med > NOISY_IQR_RATIO;
 }
 
-/** Summarise a sample. Every number is rounded to one decimal. */
-export function stat(values: readonly number[]): Stat {
+/**
+ * Per-metric decimals for medians that are too small for one decimal. Callers
+ * (aggregate here, validate in chaosbringer) read this instead of hard-coding.
+ */
+export const MEDIAN_DIGITS: Partial<Record<BudgetMetric, number>> = { layoutShift: 4 };
+
+/** Summarise a sample. Every number is rounded to `digits` decimals (default 1). */
+export function stat(values: readonly number[], digits = 1): Stat {
   const s = [...values].sort((a, b) => a - b);
-  const med = median(values);
-  const p25 = round(percentile(s, 0.25));
-  const p75 = round(percentile(s, 0.75));
+  const med = median(values, digits);
+  const p25 = roundTo(percentile(s, 0.25), digits);
+  const p75 = roundTo(percentile(s, 0.75), digits);
   return {
     median: med,
     p25,
     p75,
-    min: round(Math.min(...values)),
-    max: round(Math.max(...values)),
+    min: roundTo(Math.min(...values), digits),
+    max: roundTo(Math.max(...values), digits),
     noisy: isNoisy(med, p25, p75),
     n: values.length,
   };
@@ -115,6 +129,7 @@ export interface MedianSpan {
     presentationMs: Stat;
   };
   frames?: { droppedFrames: Stat; longestFrameMs: Stat; fps: Stat };
+  layoutShift?: { score: Stat };
   budget?: Budget;
 }
 
@@ -140,8 +155,8 @@ export interface MedianReport {
 export type RunReport = Pick<PerfReport, "vitals" | "spans"> &
   Partial<Pick<PerfReport, "appSpans" | "vitalsBudget">>;
 
-function statBy<T>(items: readonly T[], selector: (item: T) => number): Stat {
-  return stat(items.map(selector));
+function statBy<T>(items: readonly T[], selector: (item: T) => number, digits = 1): Stat {
+  return stat(items.map(selector), digits);
 }
 
 /** Names in first-seen order across runs. */
@@ -156,7 +171,7 @@ function namesInOrder(lists: Iterable<readonly { name: string }[]>): string[] {
  * Aggregate repeated runs of one scenario into per-span / per-app-span /
  * per-vital Stats. Spans are matched by name. A metric a run did not measure
  * counts as 0 in that run's sample, except where a whole group (paint, memory,
- * interaction, frames) is absent from every run, in which case it is left out.
+ * interaction, frames, layoutShift) is absent from every run, in which case it is left out.
  */
 export function aggregateRuns(slug: string, runs: readonly RunReport[]): MedianReport {
   const vitalNames = new Set<string>();
@@ -230,6 +245,9 @@ export function aggregateRuns(slug: string, runs: readonly RunReport[]): MedianR
             longestFrameMs: statBy(items, (s) => s.frames?.longestFrameMs ?? 0),
             fps: statBy(items, (s) => s.frames?.fps ?? 0),
           }
+        : undefined,
+      layoutShift: items.some((s) => s.layoutShift)
+        ? { score: statBy(items, (s) => s.layoutShift?.score ?? 0, MEDIAN_DIGITS.layoutShift) }
         : undefined,
       budget,
     };
@@ -408,6 +426,7 @@ export const MEDIAN_BUDGET_STAT: Record<BudgetMetric, (s: MedianSpan) => Stat | 
   interactionMs: (s) => s.interaction?.maxDurationMs,
   droppedFrames: (s) => s.frames?.droppedFrames,
   longestFrameMs: (s) => s.frames?.longestFrameMs,
+  layoutShift: (s) => s.layoutShift?.score,
 };
 
 /**

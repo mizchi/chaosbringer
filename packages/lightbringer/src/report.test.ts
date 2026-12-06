@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { logSummary } from "./report";
-import type { PerfReport, SpanReport } from "./report-types";
+import { BUDGET_METRIC, type PerfReport, type SpanReport } from "./report-types";
 
 const spanWith = (layoutShift?: SpanReport["layoutShift"]): SpanReport =>
   ({
@@ -47,5 +47,12 @@ describe("logSummary's cls line", () => {
 
   it("prints no cls line for a span with no counted shift, or without layoutShift", () => {
     expect(printed([spanWith({ score: 0, count: 0, inputExcludedCount: 2, maxValue: 0, sources: [] }), spanWith()])).not.toMatch(/\bcls\s+score/);
+  });
+});
+
+describe("BUDGET_METRIC.layoutShift", () => {
+  it("reads the span's layoutShift score, undefined when unmeasured", () => {
+    expect(BUDGET_METRIC.layoutShift(spanWith({ score: 0.2, count: 1, inputExcludedCount: 0, maxValue: 0.2, sources: [] }))).toBe(0.2);
+    expect(BUDGET_METRIC.layoutShift(spanWith())).toBeUndefined();
   });
 });

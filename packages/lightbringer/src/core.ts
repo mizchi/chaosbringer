@@ -139,6 +139,7 @@ export {
   DEFAULT_BUDGET_FLOORS,
   parseBudgetFloors,
   formatBudgetFloors,
+  MEDIAN_DIGITS,
 } from "./stats";
 export type {
   Stat,

@@ -59,6 +59,8 @@ export interface Budget {
   droppedFrames?: number;
   /** upper bound on the worst frame gap in the span (ms) */
   longestFrameMs?: number;
+  /** upper bound on the span's layout-shift score (sum of non-input shift values; not CLS) */
+  layoutShift?: number;
 }
 
 export interface SpanReport {
@@ -266,6 +268,7 @@ export const BUDGET_METRIC: Readonly<Record<BudgetMetric, (s: SpanReport) => num
   interactionMs: (s) => s.interaction?.maxDurationMs,
   droppedFrames: (s) => s.frames?.droppedFrames,
   longestFrameMs: (s) => s.frames?.longestFrameMs,
+  layoutShift: (s) => s.layoutShift?.score,
 };
 
 /** Budget violations on a single run (actual > budget). */
