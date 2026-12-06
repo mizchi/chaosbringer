@@ -38,3 +38,14 @@ export type {
   Viewport,
   WaitUntil,
 } from "./handles.js";
+export {
+  assertSessionSpec,
+  ENGINES,
+  type BindOptions,
+  type BindSpec,
+  type ConnectSpec,
+  type Engine,
+  type LaunchSpec,
+  type Session,
+  type SessionSpec,
+} from "./session.js";

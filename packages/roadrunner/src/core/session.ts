@@ -1,0 +1,99 @@
+/**
+ * Opening a browser: the spec, and the Session contract adapters implement.
+ *
+ * `bind` (serving the launched browser to other clients, e.g.
+ * `playwright-cli attach`) is valid only with `launch`: a browser roadrunner
+ * connected to belongs to someone else. The types enforce that for
+ * TypeScript callers; {@link assertSessionSpec} enforces it for JS and JSON.
+ */
+
+import { RoadrunnerError } from "./errors.js";
+import type { BrowserHandle } from "./handles.js";
+
+export type Engine = "chromium" | "firefox" | "webkit";
+
+export const ENGINES: readonly Engine[] = ["chromium", "firefox", "webkit"];
+
+/** The same shape as chaosbringer's bind options; the adapter picks the default title. */
+export interface BindOptions {
+  /** How clients name it (`playwright-cli attach <title>`). */
+  readonly title?: string;
+  /** Serve a web socket on this host instead of a named pipe. */
+  readonly host?: string;
+  /** Web socket port (0 = any free one). Implies a web socket. */
+  readonly port?: number;
+}
+
+/** `true` for the defaults, a string for a title, or the options. */
+export type BindSpec = boolean | string | BindOptions;
+
+export interface LaunchSpec<LaunchOptions = Record<string, unknown>> {
+  readonly engine: Engine;
+  readonly mode: "launch";
+  readonly headless?: boolean;
+  /** Passed to the driver's launch; typed by the adapter. */
+  readonly launchOptions?: LaunchOptions;
+  readonly bind?: BindSpec;
+}
+
+export interface ConnectSpec {
+  readonly engine: Engine;
+  readonly mode: "connect";
+  /** The endpoint to connect to (a CDP `http://` / `ws://` URL or a driver server URL). */
+  readonly endpoint: string;
+  readonly headless?: never;
+  readonly launchOptions?: never;
+  readonly bind?: never;
+}
+
+export type SessionSpec<LaunchOptions = Record<string, unknown>> = LaunchSpec<LaunchOptions> | ConnectSpec;
+
+/** What every adapter's session provides. */
+export interface Session<Browser extends BrowserHandle = BrowserHandle, LaunchOptions = Record<string, unknown>> {
+  /** Throws {@link MissingBrowserError} when the engine's browser is not installed. */
+  openBrowser(spec: SessionSpec<LaunchOptions>): Promise<Browser>;
+  /** Opens a browser, runs `fn`, and closes the browser whether `fn` resolves or throws. */
+  withBrowser<T>(spec: SessionSpec<LaunchOptions>, fn: (browser: Browser) => Promise<T>): Promise<T>;
+}
+
+const MODES = ["launch", "connect"] as const;
+const LAUNCH_ONLY = ["headless", "launchOptions", "bind"] as const;
+
+/** Refuses a spec no adapter should start a browser for, naming every problem. */
+export function assertSessionSpec(spec: unknown): asserts spec is SessionSpec<unknown> {
+  const problems = sessionSpecProblems(spec);
+  if (problems.length > 0) {
+    throw new RoadrunnerError("invalid-spec", `invalid session spec: ${problems.join("; ")}`);
+  }
+}
+
+function sessionSpecProblems(spec: unknown): string[] {
+  if (typeof spec !== "object" || spec === null) return ["spec must be an object"];
+  const s = spec as Record<string, unknown>;
+  const problems: string[] = [];
+  if (!ENGINES.includes(s.engine as Engine)) {
+    problems.push(`engine ${JSON.stringify(s.engine)} is not one of ${ENGINES.join(", ")}`);
+  }
+  if (s.mode === "connect") {
+    if (typeof s.endpoint !== "string" || s.endpoint === "") problems.push("connect needs a non-empty endpoint");
+    for (const key of LAUNCH_ONLY) {
+      if (s[key] !== undefined) problems.push(`${key} is valid only with mode "launch"`);
+    }
+  } else if (s.mode === "launch") {
+    if (s.headless !== undefined && typeof s.headless !== "boolean") problems.push("headless must be a boolean");
+    if (s.bind !== undefined && !isBindSpec(s.bind)) {
+      problems.push("bind must be a boolean, a title string or { title, host, port }");
+    }
+  } else {
+    problems.push(`mode ${JSON.stringify(s.mode)} is not one of ${MODES.join(", ")}`);
+  }
+  return problems;
+}
+
+function isBindSpec(value: unknown): boolean {
+  return (
+    typeof value === "boolean" ||
+    typeof value === "string" ||
+    (typeof value === "object" && value !== null && !Array.isArray(value))
+  );
+}
