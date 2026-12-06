@@ -71,8 +71,17 @@ describe("assertSessionSpec", () => {
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: "x" } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: -1 } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: 65536 } })).toContain("bind must be");
+    expect(refusal({ engine: "chromium", mode: "launch", bind: { port: 1.5 } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: ["t"] })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", launchOptions: 5 })).toContain("launchOptions must be an object");
+  });
+
+  it("names an engine JSON cannot print instead of throwing a TypeError", () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(refusal({ engine: circular, mode: "launch" })).toContain("engine an object is not one of");
+    expect(refusal({ engine: 1n, mode: "launch" })).toContain("engine a bigint is not one of");
+    expect(refusal({ engine: Symbol("x"), mode: "launch" })).toContain("engine a symbol is not one of");
   });
 
   it("refuses an endpoint with launch", () => {

@@ -7,3 +7,5 @@ export const label = "node:fs";
 export const driver = "playwright";
 export const s = `node:fs`;
 export const load = () => import("./core/index.js");
+/// <reference path="./shapes.d.ts" />
+// A prose mention of <reference types="node" /> is not a directive.

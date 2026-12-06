@@ -109,7 +109,14 @@ function sessionSpecProblems(spec: unknown): string[] {
 }
 
 function shown(v: unknown): string {
-  return v === undefined ? "is missing; use" : `${JSON.stringify(v)} is not`;
+  if (v === undefined) return "is missing; use";
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(v);
+  } catch {
+    // bigint, circular
+  }
+  return `${text ?? (typeof v === "object" ? "an object" : `a ${typeof v}`)} is not`;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

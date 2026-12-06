@@ -44,6 +44,11 @@ export class MissingBrowserError extends RoadrunnerError {
   }
 }
 
+/**
+ * True for an error thrown by any copy of roadrunner (they share a global brand).
+ * An error from another copy may carry a `code` this copy does not list yet, so
+ * a `switch (e.code)` must keep a default branch rather than assert `never`.
+ */
 export function isRoadrunnerError(e: unknown): e is RoadrunnerError {
   return e instanceof Error && (e as unknown as Record<symbol, unknown>)[BRAND] === true;
 }
