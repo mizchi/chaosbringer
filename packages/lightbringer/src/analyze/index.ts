@@ -30,7 +30,7 @@ export type {
 } from "./network";
 
 export { diffMetrics, buildTraceRender, buildSpanCpu } from "./render";
-export type { SpanRender, SpanCpu, TraceEvent } from "./render";
+export type { SpanRender, SpanCpu, LoafScriptReport, TraceEvent } from "./render";
 
 export { diffMemory, buildTrends } from "./memory";
 export type { SpanMemory, MemoryTrend } from "./memory";
