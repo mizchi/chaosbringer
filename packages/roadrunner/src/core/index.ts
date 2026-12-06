@@ -10,3 +10,10 @@ export {
   type InterceptionPoint,
   type Tri,
 } from "./capabilities.js";
+export {
+  isMissingBrowserError,
+  isRoadrunnerError,
+  MissingBrowserError,
+  RoadrunnerError,
+  type RoadrunnerErrorCode,
+} from "./errors.js";
