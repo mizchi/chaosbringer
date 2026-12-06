@@ -25,10 +25,10 @@ jobs:
       run:
         working-directory: packages/chaosbringer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -40,7 +40,7 @@ jobs:
 
       - name: Cache Playwright browsers
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -137,7 +137,7 @@ jobs:
       # what the PR gate needs from this run, and an upload placed after the
       # flaker import was skipped whenever the import failed.
       - name: Upload baseline
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaos-baseline
           path: |
@@ -152,7 +152,7 @@ jobs:
       # newest one an earlier run uploaded.
       - name: Upload perf baseline
         if: steps.perf_crawls.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaos-perf-baseline
           path: packages/chaosbringer/perf-baseline/*.json
@@ -167,7 +167,7 @@ jobs:
       # tell which chaos errors are real, flaky, or intermittent.
       - name: Cache flaker data
         if: always()
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/chaosbringer/.flaker/data
           key: flaker-data-${{ github.run_id }}
