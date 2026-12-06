@@ -24,5 +24,7 @@ rule:
         - has:
             field: arguments
             has:
-              kind: string
-              regex: "^['\"](?:.*/)?(?:chaosbringer|lightbringer)(?:['\"/])"
+              any:
+                - kind: string
+                - kind: template_string
+              regex: "^[`'\"](?:.*/)?(?:chaosbringer|lightbringer)(?:[`'\"/])"

@@ -53,6 +53,7 @@ export interface ConnectSpec {
   readonly bind?: never;
 }
 
+/** A closed spec: {@link assertSessionSpec} refuses unknown keys, so a new field must be added to the validator. */
 export type SessionSpec<LaunchOptions = Record<string, unknown>> = LaunchSpec<LaunchOptions> | ConnectSpec;
 
 /** What every adapter's session provides. */
@@ -65,8 +66,13 @@ export interface Session<Browser extends BrowserHandle = BrowserHandle, LaunchOp
 
 const MODES = ["launch", "connect"] as const;
 const LAUNCH_ONLY = ["headless", "launchOptions", "bind"] as const;
+const KNOWN_KEYS: readonly string[] = ["engine", "mode", "endpoint", ...LAUNCH_ONLY];
 
-/** Refuses a spec no adapter should start a browser for, naming every problem. */
+/**
+ * Refuses a spec no adapter should start a browser for, naming every problem.
+ * The spec is closed: unknown keys are refused, so a new `SessionSpec` field
+ * must also be added to this validator.
+ */
 export function assertSessionSpec(spec: unknown): asserts spec is SessionSpec<unknown> {
   const problems = sessionSpecProblems(spec);
   if (problems.length > 0) {
@@ -78,6 +84,9 @@ function sessionSpecProblems(spec: unknown): string[] {
   if (typeof spec !== "object" || spec === null) return ["spec must be an object"];
   const s = spec as Record<string, unknown>;
   const problems: string[] = [];
+  for (const k of Object.keys(s)) {
+    if (!KNOWN_KEYS.includes(k)) problems.push(`unknown key ${k}`);
+  }
   if (!ENGINES.includes(s.engine as Engine)) {
     problems.push(`engine ${shown(s.engine)} one of ${ENGINES.join(", ")}`);
   }
@@ -114,6 +123,6 @@ function isBindSpec(value: unknown): boolean {
   return (
     stringOrUndefined(value.title) &&
     stringOrUndefined(value.host) &&
-    (value.port === undefined || (Number.isInteger(value.port) && (value.port as number) >= 0))
+    (value.port === undefined || (Number.isInteger(value.port) && (value.port as number) >= 0 && (value.port as number) <= 65535))
   );
 }

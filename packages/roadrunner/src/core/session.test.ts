@@ -27,7 +27,7 @@ describe("assertSessionSpec", () => {
     expect(() => assertSessionSpec({ engine: "chromium", mode: "launch" })).not.toThrow();
   });
 
-  it.each<BindSpec>([true, false, "agent", { title: "t", port: 0 }])("accepts bind %j with launch", (bind) => {
+  it.each<BindSpec>([true, false, "agent", { title: "t", port: 0 }, { port: 65535 }])("accepts bind %j with launch", (bind) => {
     expect(() => assertSessionSpec({ engine: "webkit", mode: "launch", headless: true, bind })).not.toThrow();
   });
 
@@ -63,9 +63,14 @@ describe("assertSessionSpec", () => {
     expect(refusal({ engine: "chromium", mode: "launch", bind: 3 })).toContain("bind must be a boolean, a title string or { title, host, port }");
   });
 
+  it("refuses an unknown top-level key: the spec is closed", () => {
+    expect(refusal({ engine: "chromium", mode: "launch", headles: false })).toContain("unknown key headles");
+  });
+
   it("refuses a malformed bind object and non-object launchOptions", () => {
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: "x" } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: -1 } })).toContain("bind must be");
+    expect(refusal({ engine: "chromium", mode: "launch", bind: { port: 65536 } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: ["t"] })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", launchOptions: 5 })).toContain("launchOptions must be an object");
   });

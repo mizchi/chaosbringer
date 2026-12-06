@@ -47,6 +47,7 @@ function setupError(message) {
 // The table, the rule files and the fixtures must agree, or a rule silently
 // runs on nothing.
 const listed = new Set(BOUNDARIES.map((b) => b.id));
+if (!existsSync(rulesDir)) setupError("rules/ does not exist");
 for (const file of readdirSync(rulesDir).filter((f) => f.endsWith(".yml"))) {
   if (!listed.has(basename(file, ".yml"))) setupError(`rules/${file} is not listed in BOUNDARIES, so nothing runs it`);
 }
@@ -94,8 +95,10 @@ if (selfTest) {
     for (const kind of ["invalid", "valid"]) {
       if (!existsSync(join(root, dir(kind)))) setupError(`${dir(kind)} does not exist: every rule needs seeded violations and near misses`);
     }
+    for (const kind of ["invalid", "valid"]) {
+      if (!readdirSync(join(root, dir(kind))).some((f) => f.endsWith(".ts"))) setupError(`${dir(kind)} has no .ts files`);
+    }
     const seeded = readdirSync(join(root, dir("invalid"))).filter((f) => f.endsWith(".ts"));
-    if (seeded.length === 0) setupError(`${dir("invalid")} has no .ts files`);
     const flagged = new Set(scan(id, [dir("invalid")]).map((m) => basename(m.file)));
     for (const f of seeded) {
       if (!flagged.has(f)) {

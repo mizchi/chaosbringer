@@ -1,7 +1,9 @@
 // Near misses: none of these may be flagged.
 import { x } from "./node-helpers.js";
-export { y } from "./playwright/index.js";
+import { q } from "./playwright-types.js";
+import { r } from "./cdp-shapes.js";
 export type { Z } from "../core/index.js";
 export const label = "node:fs";
 export const driver = "playwright";
-export const load = () => import("./cdp/index.js");
+export const s = `node:fs`;
+export const load = () => import("./core/index.js");
