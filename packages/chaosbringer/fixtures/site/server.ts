@@ -4,6 +4,7 @@
  * small and readable — it's the dogfood target, not a real app.
  */
 
+import { realpathSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 interface Route {
@@ -474,10 +475,12 @@ export function startFixtureServer(port = 0): Promise<{ url: string; close: () =
   });
 }
 
-// Run standalone: `pnpm tsx fixtures/site/server.ts`. Compare paths, not URLs:
-// import.meta.url is percent-encoded and argv[1] is not, so a checkout path
-// with a space would never count as main.
-const isMain = import.meta.filename === process.argv[1];
+// Run standalone: `pnpm tsx fixtures/site/server.ts`. Compare real paths, not
+// URLs: import.meta.url is percent-encoded and argv[1] is not, so a checkout
+// path with a space would never count as main. import.meta.filename is also
+// the symlink-resolved path while argv[1] is the path as typed, so a checkout
+// under a symlink (macOS /tmp, /var/folders) would not count either.
+const isMain = process.argv[1] !== undefined && realpathSync(process.argv[1]) === import.meta.filename;
 if (isMain) {
   const port = Number(process.env.PORT || 4455);
   startFixtureServer(port).then(({ url }) => {
