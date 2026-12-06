@@ -12,6 +12,9 @@ import { SHIFT_DIGITS } from "./analyze/layout-shift";
 import { roundTo } from "./analyze/util";
 import type { MedianReport, MedianSpan, Stat } from "./stats";
 
+/** Float slack when comparing a median delta with its floor. */
+const FLOOR_EPSILON = 1e-9;
+
 /** Default relative threshold: a metric must get 15% worse to count. */
 export const DEFAULT_REGRESS_THRESHOLD = 0.15;
 
@@ -104,8 +107,11 @@ export function classifyChange(
   const delta = cur - base;
   const p = relativeChange(base, cur);
   const noisy = baseStat.noisy || curStat.noisy;
-  const worse = p > threshold && delta >= floor;
-  const better = p < -threshold && -delta >= floor;
+  // Medians are rounded decimals, so a move of exactly the floor can subtract
+  // to just under it (0.03 - 0.02 = 0.00999…): compare with a tolerance.
+  const atLeastFloor = (d: number) => d >= floor - FLOOR_EPSILON;
+  const worse = p > threshold && atLeastFloor(delta);
+  const better = p < -threshold && atLeastFloor(-delta);
   if (worse) return { kind: noisy ? "noisy" : "regression", base, cur, p, delta };
   if (better) return { kind: "improvement", base, cur, p, delta };
   return { kind: "ok", base, cur, p, delta };

@@ -247,6 +247,13 @@ describe("spanMedians / emitBudgets", () => {
       },
     });
   });
+  it("medians a small-scale metric at its MEDIAN_DIGITS", () => {
+    const ls = (score: number) => ({ layoutShift: { score, count: 1, inputExcludedCount: 0, maxValue: score, sources: [] } });
+    const m = spanMedians([{ spans: [span("a", ls(0.02))] }, { spans: [span("a", ls(0.05))] }], {
+      layoutShift: (x) => x.layoutShift?.score,
+    });
+    expect(m).toEqual({ a: { layoutShift: 0.035 } });
+  });
   it("emits ceil(median × 1.25) for a metric with no floor", () => {
     expect(emitBudgets({ a: { x: 15.5, y: 0, z: 4 } })).toEqual({ a: { x: 20, y: 0, z: 5 } });
     expect(emitBudgets({ a: { x: 10, y: 10 } }, { headroom: 2, metrics: ["x"] })).toEqual({ a: { x: 20 } });

@@ -27,7 +27,11 @@ export interface EpochLayoutShift {
   sources: LayoutShiftSource[];
 }
 
-/** One shifted element aggregated over the span's counted shifts. */
+/**
+ * One shifted element aggregated over the span's counted shifts. Sources are
+ * grouped by their selector label, so two nodes with the same label (`p`)
+ * merge into one source and its rects may come from different nodes.
+ */
 export interface SpanLayoutShiftSource {
   /** `tag#id.class`; null when the node is gone or has no element to name (printed as "(removed)") */
   selector: string | null;

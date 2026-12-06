@@ -57,7 +57,8 @@ export function isNoisy(med: number, p25: number, p75: number): boolean {
 
 /**
  * Per-metric decimals for medians that are too small for one decimal. Callers
- * (aggregate here, validate in chaosbringer) read this instead of hard-coding.
+ * (aggregateRuns / spanMedians here; chaosbringer's perf gate and budget
+ * messages) read this instead of hard-coding.
  */
 export const MEDIAN_DIGITS: Readonly<Partial<Record<BudgetMetric, number>>> = Object.freeze({ layoutShift: SHIFT_DIGITS });
 
@@ -495,7 +496,7 @@ export function spanMedians(
     out[name] = {};
     for (const [k, get] of Object.entries(metrics)) {
       const vals = spans.map(get).filter((v): v is number => typeof v === "number");
-      if (vals.length) out[name]![k] = median(vals);
+      if (vals.length) out[name]![k] = median(vals, MEDIAN_DIGITS[k as BudgetMetric]);
     }
   }
   return out;

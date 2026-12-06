@@ -23,6 +23,11 @@ describe("layoutShift regress", () => {
     expect(out.stdout[1]).toBe("\n  x\n    load / layoutShift.score  0.02 → 0.04  (+100%)  ✗");
     expect(out.stderr).toEqual(["\n[regress] REGRESSIONS (1):", "  ✗ x / load.layoutShift.score 0.02 → 0.04 (+100%)"]);
   });
+  it("counts a move of exactly the floor (0.02 → 0.03 is 0.00999… in floating point)", () => {
+    expect(classifyChange(s(0.02), s(0.03), 0.01)?.kind).toBe("regression");
+    expect(classifyChange(s(0.1), s(0.15), 0.05)?.kind).toBe("regression");
+    expect(classifyChange(s(0.03), s(0.02), 0.01)?.kind).toBe("improvement");
+  });
   it("skips a span whose baseline has no layoutShift", () => {
     const r = regress({ x: { spans: [mspan("load", s(100))] } }, { x: { spans: [withLs(0.3)] } });
     expect(r.regressions).toEqual([]);

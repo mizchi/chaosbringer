@@ -65,6 +65,12 @@ describe("checkPerfBudgets", () => {
     ]);
   });
 
+  it("prints a sub-0.1 layoutShift breach at the metric's precision", () => {
+    const shifted = { ...load, layoutShift: { score: 0.16, count: 1, inputExcludedCount: 0, maxValue: 0.16, sources: [] } };
+    const [e] = checkPerfBudgets([shifted], [{ match: "*", budget: { layoutShift: 0.1 } }], url);
+    expect(e?.message).toContain("layoutShift=0.16 > budget 0.1");
+  });
+
   it("passes at the limit and below it", () => {
     expect(checkPerfBudgets([click], [{ match: "*", budget: { blockingMs: 150, durationMs: 1000 } }], url)).toEqual([]);
   });
