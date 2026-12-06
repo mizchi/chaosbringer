@@ -10,6 +10,7 @@ import {
   emitPerfBudgets,
   formatPerfGate,
   formatRegressCoverage,
+  CRAWL_REGRESS_FLOORS,
   gatePerf,
   missingKeys,
   perfGateNothingChecked,
@@ -56,6 +57,12 @@ function settled(report: CrawlReport, settle: PerfSettleRecord): CrawlReport {
     perf: { settle, vitals: {}, slowestActions: [], hotInitiators: [], thirdParty: [], totals: { spans: 0, pages: 0 } },
   };
 }
+
+describe("CRAWL_REGRESS_FLOORS", () => {
+  it("pins the crawl floors, layoutShift at half the CWV good CLS threshold", () => {
+    expect(CRAWL_REGRESS_FLOORS).toEqual({ durationMs: 17, droppedFrames: 4, longestFrameMs: 17, layoutShift: 0.05 });
+  });
+});
 
 describe("emitPerfBudgets", () => {
   it("writes max(ceil(median × headroom), ceil(median + floor)) per key for lightbringer's emit metrics", () => {
@@ -155,6 +162,18 @@ describe("gatePerf", () => {
       { scope: "/app :: click #go", metric: "interactionMs", median: 5000, limit: budget },
     ]);
     expect(gatePerf(base, budgets({ "/app :: click #go": { interactionMs: budget } })).violations).toEqual([]);
+  });
+
+  it("gates layoutShift on the measured-only median, rounded as the stats round it", () => {
+    // Two spans measured a score (0.02, 0.04), one has no layoutShift at all.
+    // The padded median would be 0.02; the measured-only median is 0.03.
+    const shift = (score: number) => ({
+      layoutShift: { score, count: 1, inputExcludedCount: 0, maxValue: score, sources: [] },
+    });
+    const click = (extra: object = {}) => fakeAction({ ...fakeSpan("/app :: click #go"), ...extra });
+    const runs = [fakeReport([], [click(shift(0.02)), click(shift(0.04)), click()])];
+    const r = gatePerf(runs, budgets({ "/app :: click #go": { layoutShift: 0.01 } }));
+    expect(r.violations).toEqual([{ scope: "/app :: click #go", metric: "layoutShift", median: 0.03, limit: 0.01 }]);
   });
 
   it("says why when it checked nothing: no reports, no spans, no budget matched", () => {
