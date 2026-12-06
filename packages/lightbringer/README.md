@@ -86,7 +86,7 @@ Per **span** (one `perf.measure(name, action)` region):
   (both absent otherwise; report-only: no budget, no regress):
   - `cpu.loafScripts` — the top 5 script sources: `source`, `function`,
     `invoker` / `invokerType` of the longest, summed `durationMs` /
-    `forcedLayoutMs` over the kept scripts, `count`. React and other
+    `forcedLayoutMs` and `count` over the kept scripts. React and other
     delegating frameworks show up as their dispatcher (react-dom), not as
     your component.
   - `cpu.forcedLayoutMs` — the span's total forced style + layout across

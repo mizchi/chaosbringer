@@ -40,7 +40,7 @@ export interface LoafScriptReport {
   durationMs: number;
   /** summed forced style + layout inside the kept scripts of this group (ms) */
   forcedLayoutMs: number;
-  /** script records in the group */
+  /** kept script records in the group (at most 5 per frame) */
   count: number;
 }
 
