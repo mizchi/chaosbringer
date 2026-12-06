@@ -254,4 +254,27 @@ describe("buildSpanReport", () => {
     expect(peek.network.requestCount).toBe(1);
     expect(peek.interaction?.maxDurationMs).toBe(90);
   });
+
+  it("reports layoutShift on every span when supported, zero-filled when none fell in it", () => {
+    const acc = new PerfAccumulator();
+    acc.add(
+      payload({
+        layoutShiftSupported: true,
+        layoutShifts: [{ start: 100, value: 0.3, hadRecentInput: false, sources: [{ selector: "h1#content", prev: [0, 0, 1, 1], cur: [0, 9, 1, 1] }] }],
+      }),
+    );
+    const fp = firstPartyDomainOf("http://x.test/a");
+    const hit = buildSpanReport(span("a", 1_000_050, 1_000_300), acc, [], fp);
+    const quiet = buildSpanReport(span("b", 1_000_400, 1_000_500), acc, [], fp);
+    expect(hit.layoutShift).toMatchObject({ score: 0.3, count: 1, sources: [{ selector: "h1#content" }] });
+    expect(quiet.layoutShift).toEqual({ score: 0, count: 0, inputExcludedCount: 0, maxValue: 0, sources: [] });
+  });
+
+  it("omits layoutShift when unsupported, and on the legacy snapshot path", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ layoutShifts: [{ start: 100, value: 0.3, hadRecentInput: false, sources: [] }] }));
+    expect(buildSpanReport(span("a", 1_000_050, 1_000_300), acc, [], "")).not.toHaveProperty("layoutShift");
+    const legacy = buildReport("t", "http://x.test/a", { vitals: {}, longTasks: [], loaf: [], measures: [] } as never, 1_000_000, [span("a", 1_000_050, 1_000_300)], []);
+    expect(legacy.spans[0]).not.toHaveProperty("layoutShift");
+  });
 });
