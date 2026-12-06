@@ -5,6 +5,7 @@
 //
 // A single run is noisy (JIT / cache / GC), so everything here reads medians:
 // regression checks, before/after comparisons and budget gates.
+import { SHIFT_DIGITS } from "./analyze/layout-shift";
 import { roundTo } from "./analyze/util";
 import { BUDGET_METRIC } from "./report-types";
 import type { Budget, BudgetMetric, PerfReport, SpanReport, VitalsBudget } from "./report-types";
@@ -58,7 +59,7 @@ export function isNoisy(med: number, p25: number, p75: number): boolean {
  * Per-metric decimals for medians that are too small for one decimal. Callers
  * (aggregate here, validate in chaosbringer) read this instead of hard-coding.
  */
-export const MEDIAN_DIGITS: Partial<Record<BudgetMetric, number>> = { layoutShift: 4 };
+export const MEDIAN_DIGITS: Partial<Record<BudgetMetric, number>> = { layoutShift: SHIFT_DIGITS };
 
 /** Summarise a sample. Every number is rounded to `digits` decimals (default 1). */
 export function stat(values: readonly number[], digits = 1): Stat {

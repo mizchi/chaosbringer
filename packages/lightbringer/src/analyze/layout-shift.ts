@@ -57,7 +57,7 @@ export interface SpanLayoutShift {
 export const LAYOUT_SHIFT_SOURCES_MAX = 5;
 
 /** CLS-scale numbers need more than the report's usual 0.1 rounding. */
-const SHIFT_DIGITS = 4;
+export const SHIFT_DIGITS = 4;
 
 export function buildSpanLayoutShift(
   span: EpochWindow,
