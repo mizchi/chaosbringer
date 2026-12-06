@@ -45,6 +45,23 @@ const span = (name: string, start: number, end: number): RawSpan => ({
 });
 
 describe("PerfAccumulator", () => {
+  it("carries a LoAF's scripts and forcedLayout to its epoch entry, and leaves them absent when there were none", () => {
+    const acc = new PerfAccumulator();
+    const scripts = [
+      { sourceURL: "http://x.test/a.js", sourceFunctionName: "run", invoker: "BUTTON.onclick", invokerType: "event-listener", duration: 90, forcedStyleAndLayoutDuration: 60 },
+    ];
+    acc.add(
+      payload({
+        loaf: [
+          { start: 11, duration: 130, blocking: 70, scripts, forcedLayout: 0 },
+          { start: 300, duration: 60, blocking: 10 },
+        ],
+      }),
+    );
+    expect(acc.loaf[0]).toEqual({ epochStart: 1_000_011, duration: 130, blocking: 70, scripts, forcedLayout: 0 });
+    expect("scripts" in acc.loaf[1] || "forcedLayout" in acc.loaf[1]).toBe(false);
+  });
+
   it("shifts every entry to epoch ms with its own document's timeOrigin", () => {
     const acc = new PerfAccumulator();
     acc.add(

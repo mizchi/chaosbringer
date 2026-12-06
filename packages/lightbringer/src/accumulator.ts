@@ -4,7 +4,7 @@
 // time, so once merged, document identity no longer matters for time — spans are
 // matched purely by epoch window. Web-vitals are kept per document.
 // ---------------------------------------------------------------------------
-import type { BrowserMetric, DrainPayload, PerfStore } from "./browser";
+import type { BrowserMetric, DrainPayload, LoafScript, PerfStore } from "./browser";
 import type { EpochEvent } from "./analyze/vitals";
 
 export interface EpochLongTask {
@@ -15,6 +15,10 @@ export interface EpochLoaf {
   epochStart: number;
   duration: number;
   blocking: number;
+  /** the frame's scripts as the collector kept them (LoafEntry.scripts); absent when none */
+  scripts?: LoafScript[];
+  /** LoafEntry.forcedLayout: forced style/layout over all the frame's scripts; absent when none */
+  forcedLayout?: number;
 }
 /** A User Timing measure with startTime already in epoch ms. */
 export interface EpochMeasure {
@@ -98,7 +102,13 @@ export class PerfAccumulator implements AccumulatedEntries {
     for (const t of p.longTasks ?? [])
       this.longTasks.push({ epochStart: to + t.start, duration: t.duration });
     for (const l of p.loaf ?? [])
-      this.loaf.push({ epochStart: to + l.start, duration: l.duration, blocking: l.blocking });
+      this.loaf.push({
+        epochStart: to + l.start,
+        duration: l.duration,
+        blocking: l.blocking,
+        ...(l.scripts?.length ? { scripts: l.scripts } : {}),
+        ...(l.forcedLayout !== undefined ? { forcedLayout: l.forcedLayout } : {}),
+      });
     for (const e of p.events ?? [])
       this.events.push({
         epochStart: to + e.start,
