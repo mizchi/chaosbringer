@@ -14,6 +14,10 @@ describe("MissingBrowserError", () => {
     expect(err.cause).toBe(cause);
   });
 
+  it("has no own cause property when none was given", () => {
+    expect(Object.hasOwn(new MissingBrowserError({ engine: "webkit", hint: "h" }), "cause")).toBe(false);
+  });
+
   it("is a RoadrunnerError and an Error", () => {
     expect(err).toBeInstanceOf(MissingBrowserError);
     expect(err).toBeInstanceOf(RoadrunnerError);
@@ -29,6 +33,10 @@ describe("isRoadrunnerError / isMissingBrowserError", () => {
     expect(isMissingBrowserError(missing)).toBe(true);
     expect(isRoadrunnerError(invalid)).toBe(true);
     expect(isMissingBrowserError(invalid)).toBe(false);
+  });
+
+  it("does not call a bare missing-browser RoadrunnerError a MissingBrowserError", () => {
+    expect(isMissingBrowserError(new RoadrunnerError("missing-browser", "m"))).toBe(false);
   });
 
   it("do not trust a lookalike code on a plain Error", () => {

@@ -10,12 +10,12 @@ rule:
       has:
         stopBy: end
         kind: string
-        regex: "^['\"](?:node:|@?playwright|puppeteer)"
+        regex: "^['\"](?:node:|@?playwright|@?puppeteer)"
     # export ... from "x" / export * from "x"
     - kind: export_statement
       has:
         field: source
-        regex: "^['\"](?:node:|@?playwright|puppeteer)"
+        regex: "^['\"](?:node:|@?playwright|@?puppeteer)"
     # import("x") / require("x")
     - kind: call_expression
       all:
@@ -28,4 +28,4 @@ rule:
             field: arguments
             has:
               kind: string
-              regex: "^['\"](?:node:|@?playwright|puppeteer)"
+              regex: "^['\"](?:node:|@?playwright|@?puppeteer)"

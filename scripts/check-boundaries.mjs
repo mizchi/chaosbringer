@@ -70,7 +70,13 @@ function scan(id, paths) {
     setupError(`could not run ${scanner} (${r.error.message}). Install astscan with scripts/install-astscan.sh <dir>, or set BOUNDARY_SCANNER=ast-grep`);
   }
   if (r.status !== 0 && r.status !== 1) setupError(`${scanner} exited ${r.status} for ${id}:\n${r.stderr}`);
-  const matches = r.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const matches = r.stdout.split("\n").filter(Boolean).map((line) => {
+    try {
+      return JSON.parse(line);
+    } catch {
+      return setupError(`${scanner} printed a non-JSON line for ${id}: ${line.slice(0, 200)}`);
+    }
+  });
   // Exit status and output must agree; otherwise the rule is not
   // error-severity or the scanner's contract changed.
   if ((r.status === 1) !== matches.length > 0) {

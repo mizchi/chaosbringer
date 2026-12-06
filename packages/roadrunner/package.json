@@ -42,7 +42,7 @@
     "prepare": "tsc",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "test": "vp test run",
-    "lint": "vp lint src",
+    "lint": "vp lint src test",
     "lint:nul": "node ../chaosbringer/scripts/check-no-nul.mjs src test"
   },
   "files": [

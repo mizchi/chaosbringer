@@ -12,7 +12,7 @@ import type { BrowserHandle } from "./handles.js";
 
 export type Engine = "chromium" | "firefox" | "webkit";
 
-export const ENGINES: readonly Engine[] = ["chromium", "firefox", "webkit"];
+export const ENGINES: readonly Engine[] = Object.freeze(["chromium", "firefox", "webkit"] as const);
 
 /** The same shape as chaosbringer's bind options; the adapter picks the default title. */
 export interface BindOptions {
@@ -34,9 +34,16 @@ export interface LaunchSpec<LaunchOptions = Record<string, unknown>> {
   /** Passed to the driver's launch; typed by the adapter. */
   readonly launchOptions?: LaunchOptions;
   readonly bind?: BindSpec;
+  /** Only with `mode: "connect"`. */
+  readonly endpoint?: never;
 }
 
 export interface ConnectSpec {
+  /**
+   * The protocol family to speak, not the product answering: a CDP endpoint
+   * such as kitesurf connects as `"chromium"`. What actually answered is
+   * reported by `Capabilities.engine` after the probe.
+   */
   readonly engine: Engine;
   readonly mode: "connect";
   /** The endpoint to connect to (a CDP `http://` / `ws://` URL or a driver server URL). */
@@ -50,7 +57,7 @@ export type SessionSpec<LaunchOptions = Record<string, unknown>> = LaunchSpec<La
 
 /** What every adapter's session provides. */
 export interface Session<Browser extends BrowserHandle = BrowserHandle, LaunchOptions = Record<string, unknown>> {
-  /** Throws {@link MissingBrowserError} when the engine's browser is not installed. */
+  /** Throws a `MissingBrowserError` (see errors.ts) when the engine's browser is not installed. */
   openBrowser(spec: SessionSpec<LaunchOptions>): Promise<Browser>;
   /** Opens a browser, runs `fn`, and closes the browser whether `fn` resolves or throws. */
   withBrowser<T>(spec: SessionSpec<LaunchOptions>, fn: (browser: Browser) => Promise<T>): Promise<T>;
@@ -72,7 +79,7 @@ function sessionSpecProblems(spec: unknown): string[] {
   const s = spec as Record<string, unknown>;
   const problems: string[] = [];
   if (!ENGINES.includes(s.engine as Engine)) {
-    problems.push(`engine ${JSON.stringify(s.engine)} is not one of ${ENGINES.join(", ")}`);
+    problems.push(`engine ${shown(s.engine)} one of ${ENGINES.join(", ")}`);
   }
   if (s.mode === "connect") {
     if (typeof s.endpoint !== "string" || s.endpoint === "") problems.push("connect needs a non-empty endpoint");
@@ -80,20 +87,33 @@ function sessionSpecProblems(spec: unknown): string[] {
       if (s[key] !== undefined) problems.push(`${key} is valid only with mode "launch"`);
     }
   } else if (s.mode === "launch") {
+    if (s.endpoint !== undefined) problems.push('endpoint is valid only with mode "connect"');
     if (s.headless !== undefined && typeof s.headless !== "boolean") problems.push("headless must be a boolean");
+    if (s.launchOptions !== undefined && !isPlainObject(s.launchOptions)) problems.push("launchOptions must be an object");
     if (s.bind !== undefined && !isBindSpec(s.bind)) {
       problems.push("bind must be a boolean, a title string or { title, host, port }");
     }
   } else {
-    problems.push(`mode ${JSON.stringify(s.mode)} is not one of ${MODES.join(", ")}`);
+    problems.push(`mode ${shown(s.mode)} one of ${MODES.join(", ")}`);
   }
   return problems;
 }
 
+function shown(v: unknown): string {
+  return v === undefined ? "is missing; use" : `${JSON.stringify(v)} is not`;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isBindSpec(value: unknown): boolean {
+  if (typeof value === "boolean" || typeof value === "string") return true;
+  if (!isPlainObject(value)) return false;
+  const stringOrUndefined = (v: unknown) => v === undefined || typeof v === "string";
   return (
-    typeof value === "boolean" ||
-    typeof value === "string" ||
-    (typeof value === "object" && value !== null && !Array.isArray(value))
+    stringOrUndefined(value.title) &&
+    stringOrUndefined(value.host) &&
+    (value.port === undefined || (Number.isInteger(value.port) && (value.port as number) >= 0))
   );
 }

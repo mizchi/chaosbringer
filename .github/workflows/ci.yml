@@ -39,9 +39,10 @@ jobs:
         if: matrix.node == 24
         run: pnpm -r lint:nul
 
-      # `vp lint src` (Oxlint, configured in the package's vite.config.ts), also
-      # over `@mizchi/roadrunner`'s `src/`; correctness rules as errors (as lightbringer's own leg below lints its
-      # package). Reads `src/` only, so it does not depend on the build step.
+      # `vp lint src` (Oxlint, configured in the package's vite.config.ts);
+      # correctness rules as errors (as lightbringer's own leg below lints its
+      # package). `@mizchi/roadrunner` lints its `src/` and `test/`, reading
+      # sources only, so it does not depend on the build step.
       - name: Lint
         if: matrix.node == 24
         run: |

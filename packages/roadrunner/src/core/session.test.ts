@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   assertSessionSpec,
+  ENGINES,
   isRoadrunnerError,
   type BindSpec,
   type BrowserHandle,
@@ -62,6 +63,30 @@ describe("assertSessionSpec", () => {
     expect(refusal({ engine: "chromium", mode: "launch", bind: 3 })).toContain("bind must be a boolean, a title string or { title, host, port }");
   });
 
+  it("refuses a malformed bind object and non-object launchOptions", () => {
+    expect(refusal({ engine: "chromium", mode: "launch", bind: { port: "x" } })).toContain("bind must be");
+    expect(refusal({ engine: "chromium", mode: "launch", bind: { port: -1 } })).toContain("bind must be");
+    expect(refusal({ engine: "chromium", mode: "launch", bind: ["t"] })).toContain("bind must be");
+    expect(refusal({ engine: "chromium", mode: "launch", launchOptions: 5 })).toContain("launchOptions must be an object");
+  });
+
+  it("refuses an endpoint with launch", () => {
+    expect(refusal({ engine: "chromium", mode: "launch", endpoint: "ws://x" })).toContain('endpoint is valid only with mode "connect"');
+  });
+
+  it("refuses a non-boolean headless", () => {
+    expect(refusal({ engine: "chromium", mode: "launch", headless: "yes" })).toContain("headless must be a boolean");
+  });
+
+  it("says when engine or mode is missing instead of printing undefined", () => {
+    expect(refusal({ mode: "launch" })).toContain("engine is missing; use one of chromium, firefox, webkit");
+    expect(refusal({ engine: "chromium" })).toContain("mode is missing; use one of launch, connect");
+  });
+
+  it("freezes ENGINES", () => {
+    expect(Object.isFrozen(ENGINES)).toBe(true);
+  });
+
   it("refuses a non-object", () => {
     expect(refusal(null)).toBe("roadrunner: invalid session spec: spec must be an object");
   });
@@ -84,6 +109,10 @@ describe("SessionSpec types", () => {
     void launch;
     void connect;
     void viaVar;
+    const launchWithEndpoint = { engine: "chromium", mode: "launch", endpoint: "ws://x" } as const;
+    // @ts-expect-error endpoint is valid only with connect
+    const viaEndpoint: SessionSpec = launchWithEndpoint;
+    void viaEndpoint;
     expectTypeOf<LaunchSpec["bind"]>().toEqualTypeOf<BindSpec | undefined>();
     expectTypeOf<ConnectSpec["endpoint"]>().toEqualTypeOf<string>();
   });

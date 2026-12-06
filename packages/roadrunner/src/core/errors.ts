@@ -37,7 +37,7 @@ export class MissingBrowserError extends RoadrunnerError {
   readonly hint: string;
 
   constructor(init: { engine: string; hint: string; cause?: unknown }) {
-    super("missing-browser", `no ${init.engine} browser is installed. ${init.hint}`, { cause: init.cause });
+    super("missing-browser", `no ${init.engine} browser is installed. ${init.hint}`, "cause" in init ? { cause: init.cause } : undefined);
     this.name = "MissingBrowserError";
     this.engine = init.engine;
     this.hint = init.hint;
@@ -49,5 +49,7 @@ export function isRoadrunnerError(e: unknown): e is RoadrunnerError {
 }
 
 export function isMissingBrowserError(e: unknown): e is MissingBrowserError {
-  return isRoadrunnerError(e) && e.code === "missing-browser";
+  if (!isRoadrunnerError(e) || e.code !== "missing-browser") return false;
+  const { engine, hint } = e as Partial<MissingBrowserError>;
+  return typeof engine === "string" && typeof hint === "string";
 }
