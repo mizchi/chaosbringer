@@ -177,13 +177,12 @@ jobs:
           browser-cached: ${{ steps.playwright-cache.outputs.cache-hit }}
 
       # The local specs only: they measure the vite fixture app the config's
-      # webServer starts. example.spec.ts (example.com), react-dev.spec.ts
-      # (react.dev) and real-world.spec.ts (`real:` titles) measure live
-      # internet sites, whose numbers and availability are not this repo's
-      # to gate on. Excluded by title so a new local spec is picked up
-      # without editing this list.
+      # webServer starts. react-dev.spec.ts (react.dev) and real-world.spec.ts
+      # (`real:` titles) measure live internet sites, whose numbers and
+      # availability are not this repo's to gate on. Excluded by title so a
+      # new local spec is picked up without editing this list.
       - name: Playwright specs (local fixtures)
-        run: pnpm exec playwright test --grep-invert "example.com|react.dev|real:"
+        run: pnpm exec playwright test --grep-invert "react.dev|real:"
 
   example-tests:
     # Runs in parallel with build-and-test. Each matrix value is its own
