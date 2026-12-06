@@ -133,6 +133,39 @@ describe("PerfAccumulator", () => {
     acc.add({ timeOrigin: 5, url: "u" } as DrainPayload);
     expect(acc.sawDocument).toBe(true);
   });
+
+  it("shifts layout shifts to epoch ms and keeps their sources", () => {
+    const acc = new PerfAccumulator();
+    const sources = [
+      {
+        selector: "h1#content",
+        prev: [0, 0, 10, 10] as [number, number, number, number],
+        cur: [0, 500, 10, 10] as [number, number, number, number],
+      },
+    ];
+    acc.add(payload({ layoutShifts: [{ start: 420, value: 0.3, hadRecentInput: false, sources }] }));
+    expect(acc.layoutShifts).toEqual([{ epochStart: 1_000_420, value: 0.3, hadRecentInput: false, sources }]);
+  });
+
+  it("marks layout shifts supported once any document reported support", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ layoutShiftSupported: false }));
+    expect(acc.layoutShiftSupported).toBe(false);
+    acc.add(payload({ timeOrigin: 2_000_000, layoutShiftSupported: true }));
+    acc.add(payload({ timeOrigin: 3_000_000 }));
+    expect(acc.layoutShiftSupported).toBe(true);
+  });
+
+  it("keeps an about:blank document that holds a layout shift", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ url: "about:blank", layoutShifts: [{ start: 1, value: 0.1, hadRecentInput: false, sources: [] }] }));
+    expect(acc.sawDocument).toBe(true);
+  });
+
+  it("accumulateSnapshot never claims layout-shift support", () => {
+    const acc = accumulateSnapshot({ vitals: {}, longTasks: [], loaf: [], measures: [] }, 1_000_000);
+    expect(acc.layoutShiftSupported).toBe(false);
+  });
 });
 
 describe("buildReport from accumulated entries", () => {
