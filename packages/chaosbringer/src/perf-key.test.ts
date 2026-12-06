@@ -186,6 +186,19 @@ function span(requests: number): SpanReport {
 }
 
 describe("toPerfSpanReport", () => {
+  it("passes cpu.loafScripts and cpu.forcedLayoutMs through (lightbringer already caps them at 5)", () => {
+    const s = span(1);
+    const loafScripts = Array.from({ length: 5 }, (_, i) => ({
+      source: `http://x.test/s${i}.js`, function: "f", invoker: "DIV#root.onclick",
+      invokerType: "event-listener", durationMs: 50 - i, forcedLayoutMs: 10, count: 1,
+    }));
+    s.cpu = { ...s.cpu, forcedLayoutMs: 50, loafScripts };
+    const out = toPerfSpanReport(s, "k", "n");
+    expect(out.cpu.loafScripts).toEqual(loafScripts);
+    expect(out.cpu.loafScripts!.length).toBeLessThanOrEqual(PERF_REPORT_LIST_CAP);
+    expect(out.cpu.forcedLayoutMs).toBe(50);
+  });
+
   it("caps the per-request lists but keeps the totals", () => {
     const out = toPerfSpanReport(span(20), "/ :: click #a", "click #a");
     expect(out.network.requests).toHaveLength(PERF_REPORT_LIST_CAP);
