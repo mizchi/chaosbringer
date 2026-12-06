@@ -24,8 +24,12 @@ let port = 0;
 let nestedPort = 0;
 const top = () => `http://127.0.0.1:${port}`;
 const embed = () => `http://localhost:${port}`;
-// a third site (127.0.0.2 is loopback too), with its own listener
-const nestedOrigin = () => `http://127.0.0.2:${nestedPort}`;
+// a third site, with its own listener. Not 127.0.0.2: macOS only configures
+// 127.0.0.1 on lo0, so listening there fails with EADDRNOTAVAIL. The browser
+// resolves this name to 127.0.0.1 instead (RESOLVE_NESTED, on every launch).
+const NESTED_HOST = "nested.test";
+const RESOLVE_NESTED = `--host-resolver-rules=MAP ${NESTED_HOST} 127.0.0.1`;
+const nestedOrigin = () => `http://${NESTED_HOST}:${nestedPort}`;
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -63,7 +67,7 @@ test.beforeAll(async () => {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   port = (server.address() as AddressInfo).port;
   nestedServer = http.createServer(server.listeners("request")[0] as http.RequestListener);
-  await new Promise<void>((r) => nestedServer.listen(0, "127.0.0.2", () => r()));
+  await new Promise<void>((r) => nestedServer.listen(0, "127.0.0.1", () => r()));
   nestedPort = (nestedServer.address() as AddressInfo).port;
 });
 
@@ -115,7 +119,7 @@ for (const mode of MODES) {
   test.describe(`OOPIF network: ${mode.name}`, () => {
     let browser: Browser;
     test.beforeAll(async () => {
-      browser = await chromium.launch({ args: mode.args });
+      browser = await chromium.launch({ args: [...mode.args, RESOLVE_NESTED] });
     });
     test.afterAll(async () => {
       await browser.close();
@@ -210,7 +214,7 @@ for (const mode of MODES) {
       // the new document (sent from the old target, received on the new one) + its script
       expect(leaves.network.requestCount).toBe(2);
       expect(leaves.network.requests.every((r) => !r.unfinished)).toBe(true);
-      expect(leaves.network.thirdParty.byDomain.map((d) => d.domain)).toEqual(["127.0.0.2"]);
+      expect(leaves.network.thirdParty.byDomain.map((d) => d.domain)).toEqual([NESTED_HOST]);
       expect(leaves.network.thirdParty.encodedKB).toBeGreaterThanOrEqual(40);
     });
 
@@ -223,7 +227,7 @@ for (const mode of MODES) {
       expect(load.network.requestCount).toBe(7);
       const byDomain = Object.fromEntries(load.network.thirdParty.byDomain.map((d) => [d.domain, d]));
       expect(byDomain.localhost!.encodedKB).toBeGreaterThanOrEqual(EMBED_KB);
-      expect(byDomain["127.0.0.2"]!.encodedKB).toBeGreaterThanOrEqual(40);
+      expect(byDomain[NESTED_HOST]!.encodedKB).toBeGreaterThanOrEqual(40);
     });
   });
 }
@@ -231,7 +235,7 @@ for (const mode of MODES) {
 test.describe("OOPIF network under --site-per-process", () => {
   let browser: Browser;
   test.beforeAll(async () => {
-    browser = await chromium.launch({ args: ["--site-per-process"] });
+    browser = await chromium.launch({ args: ["--site-per-process", RESOLVE_NESTED] });
   });
   test.afterAll(async () => {
     await browser.close();
