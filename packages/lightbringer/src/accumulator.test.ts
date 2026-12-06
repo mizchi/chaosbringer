@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PerfAccumulator, accumulateSnapshot } from "./accumulator";
 import type { DrainPayload } from "./browser";
-import { buildReport, buildSpanReport, firstPartyDomainOf } from "./report";
+import { buildReport, buildSpanReport, firstPartyDomainOf, logSummary } from "./report";
 import type { RawSpan } from "./controller";
 
 const payload = (over: Partial<DrainPayload> = {}): DrainPayload => ({
@@ -237,5 +237,68 @@ describe("buildSpanReport", () => {
     expect(peek.cpu.blockingMs).toBe(120);
     expect(peek.network.requestCount).toBe(1);
     expect(peek.interaction?.maxDurationMs).toBe(90);
+  });
+});
+
+describe("LoAF scripts in the report", () => {
+  const scripts = [
+    {
+      sourceURL: "http://x.test/node_modules/.vite/deps/react-dom_client.js?v=1",
+      sourceFunctionName: "dispatchDiscreteEvent",
+      invoker: "DIV#root.onclick",
+      invokerType: "event-listener",
+      duration: 240.04,
+      forcedStyleAndLayoutDuration: 180.02,
+    },
+  ];
+  const reportWith = (loaf: DrainPayload["loaf"]) => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ loaf }));
+    return buildReport("t", "http://x.test/a", acc, [span("click", 1_000_000, 1_001_000)], []);
+  };
+  const printed = (r: ReturnType<typeof buildReport>) => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      logSummary(r);
+      return spy.mock.calls.map((c) => String(c[0])).join("\n");
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("reports the span's LoAF scripts and forced layout", () => {
+    const cpu = reportWith([
+      { start: 100, duration: 260, blocking: 210, forcedLayout: 200.01, scripts },
+    ]).spans[0].cpu;
+    expect(cpu.forcedLayoutMs).toBe(200); // the frame total, above the kept script's 180
+    expect(cpu.loafScripts).toEqual([
+      {
+        source: scripts[0].sourceURL,
+        function: "dispatchDiscreteEvent",
+        invoker: "DIV#root.onclick",
+        invokerType: "event-listener",
+        durationMs: 240,
+        forcedLayoutMs: 180,
+        count: 1,
+      },
+    ]);
+  });
+
+  it("prints a ↳ loaf line under cpu naming the script, its time and its forced layout", () => {
+    const out = printed(
+      reportWith([{ start: 100, duration: 260, blocking: 210, forcedLayout: 200, scripts }]),
+    );
+    expect(out).toContain("↳ loaf");
+    expect(out).toContain(
+      "event-listener /node_modules/.vite/deps/react-dom_client.js?v=1:dispatchDiscreteEvent 240ms (layout 180ms)",
+    );
+    expect(out.indexOf("↳ loaf")).toBeGreaterThan(out.indexOf("longtasks="));
+  });
+
+  it("prints no ↳ loaf line, and no new cpu fields, without LoAF scripts", () => {
+    const r = reportWith([{ start: 100, duration: 260, blocking: 210 }]);
+    expect("loafScripts" in r.spans[0].cpu).toBe(false);
+    expect("forcedLayoutMs" in r.spans[0].cpu).toBe(false);
+    expect(printed(r)).not.toContain("↳ loaf");
   });
 });
