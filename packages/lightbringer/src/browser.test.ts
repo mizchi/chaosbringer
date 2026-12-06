@@ -193,6 +193,81 @@ describe("browserCollector longTaskLog / lastLongTaskEnd", () => {
   });
 });
 
+describe("browserCollector LoAF scripts", () => {
+  const script = (duration: number, extra: Record<string, unknown> = {}) => ({
+    sourceURL: `http://x.test/s${duration}.js`,
+    sourceFunctionName: `f${duration}`,
+    invoker: "BUTTON#go.onclick",
+    invokerType: "event-listener",
+    duration,
+    forcedStyleAndLayoutDuration: duration / 2,
+    startTime: 1, // not kept
+    window: {}, // not JSON-safe: must not be copied
+    ...extra,
+  });
+
+  it("keeps the 5 longest scripts of a frame, longest first, as plain strings and numbers", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 120,
+      blockingDuration: 70,
+      scripts: [script(6), script(40), script(7), script(30), script(20), script(10), script(9)],
+    } as unknown as Entry);
+    const [entry] = win.__perf!.loaf;
+    expect(entry.scripts!.map((s) => s.duration)).toEqual([40, 30, 20, 10, 9]);
+    expect(entry.scripts![0]).toEqual({
+      sourceURL: "http://x.test/s40.js",
+      sourceFunctionName: "f40",
+      invoker: "BUTTON#go.onclick",
+      invokerType: "event-listener",
+      duration: 40,
+      forcedStyleAndLayoutDuration: 20,
+    });
+  });
+
+  it("records forcedLayout over all of the frame's scripts, not just the kept ones", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    const durations = [6, 40, 7, 30, 20, 10, 9];
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 120,
+      scripts: durations.map((d) => script(d)),
+    } as unknown as Entry);
+    const [entry] = win.__perf!.loaf;
+    expect(entry.scripts).toHaveLength(5);
+    expect(entry.forcedLayout).toBe(durations.reduce((a, d) => a + d / 2, 0));
+  });
+
+  it("reads missing fields as '' / 0 and cuts long strings to 300 chars", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 80,
+      scripts: [{ duration: 12, sourceURL: `data:text/javascript,${"x".repeat(1000)}` }],
+    } as unknown as Entry);
+    const e = win.__perf!.loaf[0];
+    const s = e.scripts![0];
+    expect(s.sourceURL).toHaveLength(300);
+    expect(s).toMatchObject({ sourceFunctionName: "", invoker: "", invokerType: "", forcedStyleAndLayoutDuration: 0 });
+    expect(e.forcedLayout).toBe(0);
+  });
+
+  it("leaves scripts and forcedLayout absent when the frame has none", () => {
+    const { win, loaf, deliver } = installObservers();
+    browserCollector({ frames: false });
+    loaf(10, 90);
+    deliver("long-animation-frame", { entryType: "long-animation-frame", startTime: 200, duration: 60, scripts: [] } as unknown as Entry);
+    expect(win.__perf!.loaf.map((l) => "scripts" in l || "forcedLayout" in l)).toEqual([false, false]);
+  });
+});
+
 describe("browserCollector detach / attach", () => {
   it("a detached store keeps its records for the next drain instead of emitting them", () => {
     const sent: Payload[] = [];

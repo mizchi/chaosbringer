@@ -24,10 +24,30 @@ export interface LongTaskEntry {
   start: number;
   duration: number;
 }
+/**
+ * One PerformanceScriptTiming of a long animation frame, copied as plain
+ * strings and numbers (the live object holds a Window). Strings are cut to
+ * 300 chars. A missing value reads as "" or 0.
+ */
+export interface LoafScript {
+  sourceURL: string;
+  sourceFunctionName: string;
+  invoker: string;
+  invokerType: string;
+  duration: number;
+  forcedStyleAndLayoutDuration: number;
+}
 export interface LoafEntry {
   start: number;
   duration: number;
   blocking: number;
+  /** up to 5 of the frame's longest scripts, longest first; absent when it reported none */
+  scripts?: LoafScript[];
+  /**
+   * Sum of forcedStyleAndLayoutDuration over ALL of the frame's scripts (not
+   * just the kept ones); present when the frame reported at least one script.
+   */
+  forcedLayout?: number;
 }
 export interface MeasureEntry {
   name: string;
@@ -97,7 +117,8 @@ export interface PerfStore {
    */
   lastLongTaskEnd?: number | null;
   /**
-   * Long animation frames since the previous drain(). This, `longTasks`,
+   * Long animation frames since the previous drain(); each carries up to 5
+   * scripts (LoafEntry.scripts). This, `longTasks`,
    * `measures` and `events` are each bounded to the latest 10000 entries (as
    * many as `longTaskLog` keeps), and `frames` to the latest 36000 (about 10
    * minutes at 60 Hz). A session's drains keep them short; the bounds only
@@ -184,6 +205,9 @@ export function browserCollector(opts?: CollectorOptions) {
   // See PerfStore.frames / loaf for these bounds.
   const FRAMES_MAX = 36000;
   const BUFFER_MAX = 10000;
+  // LoAF scripts kept per frame, and the longest string kept per field.
+  const LOAF_SCRIPTS_MAX = 5;
+  const LOAF_STR_MAX = 300;
   const bound = (a: unknown[], max: number) => {
     if (a.length > max) a.splice(0, a.length - max);
   };
@@ -263,13 +287,32 @@ export function browserCollector(opts?: CollectorOptions) {
     bound(store.longTasks, BUFFER_MAX);
   };
   const drainLoaf = (entries: PerformanceEntryList) => {
+    const str = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
     for (const e of entries) {
-      const loaf = e as PerformanceEntry & { blockingDuration?: number };
-      store.loaf.push({
+      const loaf = e as PerformanceEntry & {
+        blockingDuration?: number;
+        scripts?: ArrayLike<Record<string, unknown>>;
+      };
+      const entry: LoafEntry = {
         start: loaf.startTime,
         duration: loaf.duration,
         blocking: loaf.blockingDuration ?? 0,
-      });
+      };
+      const scripts = Array.from(loaf.scripts ?? [], (s) => ({
+        sourceURL: str(s.sourceURL),
+        sourceFunctionName: str(s.sourceFunctionName),
+        invoker: str(s.invoker),
+        invokerType: str(s.invokerType),
+        duration: num(s.duration),
+        forcedStyleAndLayoutDuration: num(s.forcedStyleAndLayoutDuration),
+      }));
+      if (scripts.length > 0) {
+        // Summed over every script, before the cut to the longest few.
+        entry.forcedLayout = scripts.reduce((a, s) => a + s.forcedStyleAndLayoutDuration, 0);
+        entry.scripts = scripts.sort((a, b) => b.duration - a.duration).slice(0, LOAF_SCRIPTS_MAX);
+      }
+      store.loaf.push(entry);
     }
     bound(store.loaf, BUFFER_MAX);
   };
