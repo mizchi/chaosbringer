@@ -27,6 +27,7 @@ Chaos testing toolkit for web apps. A Playwright-based crawler injects faults at
 | [`@mizchi/playwright-v8-coverage`](packages/playwright-v8-coverage) | V8 precise-coverage collector for Playwright (CDP `Profiler.takePreciseCoverage`) with novelty-scoring helpers |
 | [`@mizchi/cf-faults`](packages/cf-faults) | Cloudflare Worker binding wrappers (KV / Service Binding) for chaos injection |
 | [`@mizchi/kitesurf-faults`](packages/kitesurf-faults) | Experimental, not on npm yet. Runs network `FaultRule`s (status / abort / bounded delay) on a `fetch(request)` transport such as Kitesurf's `EngineHost.egress`. Integration example: [`examples/kitesurf-faults`](examples/kitesurf-faults) |
+| [`@mizchi/roadrunner`](packages/roadrunner) | Experimental, not on npm yet. One contract for holding and driving a browser (session, browser and page handles, capabilities as yes/no/unknown); Playwright and CDP adapters to follow |
 
 ## 30-second tour
 
@@ -147,11 +148,13 @@ chaosbringer/
 │   ├── playwright-faults/        # `@mizchi/playwright-faults`
 │   ├── playwright-v8-coverage/   # `@mizchi/playwright-v8-coverage`
 │   ├── cf-faults/                # `@mizchi/cf-faults`
-│   └── kitesurf-faults/          # `@mizchi/kitesurf-faults` (experimental)
+│   ├── kitesurf-faults/          # `@mizchi/kitesurf-faults` (experimental)
+│   └── roadrunner/               # `@mizchi/roadrunner` (experimental)
 ├── examples/                     # runnable demos (workspace-linked to packages/*)
 ├── docs/
 │   ├── recipes/                  # task-oriented user docs
 │   └── superpowers/              # design specs + plans (internal)
+├── rules/                        # boundary rules (astscan / ast-grep), scripts/check-boundaries.mjs
 ├── package.json                  # workspace root (private, not published)
 └── pnpm-workspace.yaml
 ```

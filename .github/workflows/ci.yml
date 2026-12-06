@@ -39,12 +39,14 @@ jobs:
         if: matrix.node == 24
         run: pnpm -r lint:nul
 
-      # `vp lint src` (Oxlint, configured in the package's vite.config.ts),
-      # correctness rules as errors (as lightbringer's own leg below lints its
+      # `vp lint src` (Oxlint, configured in the package's vite.config.ts), also
+      # over `@mizchi/roadrunner`'s `src/`; correctness rules as errors (as lightbringer's own leg below lints its
       # package). Reads `src/` only, so it does not depend on the build step.
       - name: Lint
         if: matrix.node == 24
-        run: pnpm -F chaosbringer lint
+        run: |
+          pnpm -F chaosbringer lint
+          pnpm -F @mizchi/roadrunner lint
 
       # The skill's snippets are the first thing a new reader runs, and a
       # snippet naming an export that does not exist was the most-reported
@@ -78,6 +80,16 @@ jobs:
           pnpm -F @mizchi/playwright-faults test
           pnpm -F @mizchi/kitesurf-faults test
           pnpm -F @mizchi/chaosbringer-example-kitesurf-faults test
+
+      # @mizchi/roadrunner's core is contract types and pure logic with no
+      # driver import (the boundary rules hold it to that), so it builds and
+      # tests without a browser, before the Playwright install. Typecheck
+      # includes the tests: the contract's type-level assertions live there.
+      - name: Build, typecheck and unit-test roadrunner
+        run: |
+          pnpm -F @mizchi/roadrunner build
+          pnpm -F @mizchi/roadrunner typecheck
+          pnpm -F @mizchi/roadrunner test
 
       - name: Cache Playwright browsers
         id: playwright-cache
@@ -288,3 +300,30 @@ jobs:
 
       - name: Red-team suites
         run: pnpm -F "@mizchi/chaosbringer-example-model-faults" test:adversarial
+
+  boundaries:
+    # Import boundaries between packages and entries (rules/*.yml), run by
+    # a pinned astscan release whose SHA256 scripts/install-astscan.sh
+    # checks. The script uses Node built-ins only, so this job needs neither
+    # `pnpm install` nor a browser, and names itself in the checks list when
+    # a boundary breaks. The self-test runs first: a rule that no longer
+    # flags its seeded violations would otherwise pass on the tree forever.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install astscan (pinned version and SHA256)
+        run: |
+          bash scripts/install-astscan.sh "$RUNNER_TEMP/astscan"
+          echo "$RUNNER_TEMP/astscan" >> "$GITHUB_PATH"
+
+      - name: Each boundary rule flags its seeded violations and no near miss
+        run: node scripts/check-boundaries.mjs --self-test
+
+      - name: Boundary rules pass on the tree
+        run: node scripts/check-boundaries.mjs

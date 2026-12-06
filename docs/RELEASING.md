@@ -22,6 +22,22 @@ the version to release, and raise `@mizchi/playwright-faults` first if it has
 changed since its last tag (`check-publish-deps.mjs` refuses otherwise, since
 kitesurf-faults imports its `./network` entry).
 
+`@mizchi/roadrunner` (`packages/roadrunner/`) is private until its first
+release, which is published by hand once (a new package must exist on npm
+before its Trusted Publisher can be configured):
+
+1. On a checkout of the merge commit that carries the version to release,
+   build it (`pnpm -F @mizchi/roadrunner build`), remove `"private": true`
+   from `packages/roadrunner/package.json` **in the local checkout only**, and
+   run `just publish-bootstrap roadrunner` (`npm publish --access public`, no
+   `--provenance`). Do not commit the removal.
+2. Configure its Trusted Publisher as below.
+3. Push the tag `roadrunner-v<version>` at that merge commit, so
+   `check-publish-deps.mjs` can diff later changes against it.
+
+The next PR that changes roadrunner's shipped source removes `private` in
+the repo and raises the version, and `publish.yml` releases it from then on.
+
 ## Cutting a release
 
 1. In a PR, raise `version` in the package.json of each package to release,
