@@ -16,7 +16,9 @@ test.describe("perf: minimal example", () => {
   }) => {
     await perf.measure("initial-load", async () => {
       await page.goto("/");
-      await expect(page.getByRole("heading")).toBeVisible();
+      // The fixture's own heading: outside CI the config reuses whatever
+      // already serves the port, and this must not measure a foreign app.
+      await expect(page.getByRole("heading", { name: /^rerender/ })).toBeVisible();
     });
 
     // App spans: a region your app code wraps with withSpan() shows up nested
