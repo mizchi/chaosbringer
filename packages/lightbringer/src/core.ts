@@ -101,6 +101,8 @@ export type {
   SpanMemory,
   SpanInteraction,
   SpanFrames,
+  SpanLayoutShift,
+  SpanLayoutShiftSource,
   NetworkReport,
   VitalSample,
   Coverage,
