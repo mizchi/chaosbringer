@@ -195,7 +195,6 @@ describe("toPerfSpanReport", () => {
     s.cpu = { ...s.cpu, forcedLayoutMs: 50, loafScripts };
     const out = toPerfSpanReport(s, "k", "n");
     expect(out.cpu.loafScripts).toEqual(loafScripts);
-    expect(out.cpu.loafScripts!.length).toBeLessThanOrEqual(PERF_REPORT_LIST_CAP);
     expect(out.cpu.forcedLayoutMs).toBe(50);
   });
 

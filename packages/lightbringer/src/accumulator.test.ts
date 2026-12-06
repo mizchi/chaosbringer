@@ -293,6 +293,8 @@ describe("LoAF scripts in the report", () => {
       "event-listener /node_modules/.vite/deps/react-dom_client.js?v=1:dispatchDiscreteEvent 240ms (layout 180ms)",
     );
     expect(out.indexOf("↳ loaf")).toBeGreaterThan(out.indexOf("longtasks="));
+    // the span total covers every script of the frame, not only the kept ones
+    expect(out).toMatch(/↳ loaf .*forced=200ms/);
   });
 
   it("prints no ↳ loaf line, and no new cpu fields, without LoAF scripts", () => {

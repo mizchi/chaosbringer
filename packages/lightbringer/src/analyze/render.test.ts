@@ -112,8 +112,12 @@ describe("buildSpanCpu", () => {
           blocking: 50,
           scripts: [sc("http://x/react-dom.js", "dispatch", 60, 30, "DIV#root.onkeydown")],
         },
+        // an in-span frame without scripts counts as LoAF, adds nothing here
+        { epochStart: 1700, duration: 320, blocking: 300 },
       ],
     );
+    expect(cpu.loafCount).toBe(3);
+    expect(cpu.maxLoafBlockingMs).toBe(300);
     expect(cpu.forcedLayoutMs).toBe(120); // 90 + 30
     expect(cpu.loafScripts).toEqual([
       {

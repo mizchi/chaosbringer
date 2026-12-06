@@ -335,7 +335,8 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
           return `${l.invokerType} ${where} ${l.durationMs}ms${layout}`;
         })
         .join("  ");
-      lines.push(`      ${p.dim("↳ loaf")} ${p.cyan(top)}`);
+      const forced = s.cpu.forcedLayoutMs ? `  ${p.dim(`forced=${s.cpu.forcedLayoutMs}ms`)}` : "";
+      lines.push(`      ${p.dim("↳ loaf")} ${p.cyan(top)}${forced}`);
     }
 
     if (s.interaction) {

@@ -18,5 +18,5 @@ test("reflow click: cpu.loafScripts names the event listener; cpu.forcedLayoutMs
   const listener = cpu.loafScripts?.find((l) => l.invokerType === "event-listener");
   expect(listener, JSON.stringify(cpu)).toBeDefined();
   expect(listener!.source).not.toBe("");
-  expect(cpu.forcedLayoutMs ?? 0).toBeGreaterThan(0);
+  expect(cpu.forcedLayoutMs).toBeGreaterThan(0);
 });
