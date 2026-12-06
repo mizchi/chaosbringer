@@ -53,12 +53,16 @@ export interface ConnectSpec {
   readonly bind?: never;
 }
 
-/** A closed spec: {@link assertSessionSpec} refuses unknown keys, so a new field must be added to the validator. */
+/** A closed spec: {@link assertSessionSpec} refuses unknown keys (top level and in `bind`), so a new field must be added to the validator. */
 export type SessionSpec<LaunchOptions = Record<string, unknown>> = LaunchSpec<LaunchOptions> | ConnectSpec;
 
 /** What every adapter's session provides. */
 export interface Session<Browser extends BrowserHandle = BrowserHandle, LaunchOptions = Record<string, unknown>> {
-  /** Throws a `MissingBrowserError` (see errors.ts) when the engine's browser is not installed. */
+  /**
+   * Validates `spec` with {@link assertSessionSpec} before starting anything, so an
+   * invalid spec throws a `RoadrunnerError` with code `"invalid-spec"`. Throws a
+   * `MissingBrowserError` (see errors.ts) when the engine's browser is not installed.
+   */
   openBrowser(spec: SessionSpec<LaunchOptions>): Promise<Browser>;
   /** Opens a browser, runs `fn`, and closes the browser whether `fn` resolves or throws. */
   withBrowser<T>(spec: SessionSpec<LaunchOptions>, fn: (browser: Browser) => Promise<T>): Promise<T>;
@@ -67,10 +71,11 @@ export interface Session<Browser extends BrowserHandle = BrowserHandle, LaunchOp
 const MODES = ["launch", "connect"] as const;
 const LAUNCH_ONLY = ["headless", "launchOptions", "bind"] as const;
 const KNOWN_KEYS: readonly string[] = ["engine", "mode", "endpoint", ...LAUNCH_ONLY];
+const BIND_KEYS: readonly string[] = ["title", "host", "port"];
 
 /**
  * Refuses a spec no adapter should start a browser for, naming every problem.
- * The spec is closed: unknown keys are refused, so a new `SessionSpec` field
+ * The spec is closed: unknown keys (top level and in `bind`) are refused, so a new `SessionSpec` field
  * must also be added to this validator.
  */
 export function assertSessionSpec(spec: unknown): asserts spec is SessionSpec<unknown> {
@@ -126,6 +131,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function isBindSpec(value: unknown): boolean {
   if (typeof value === "boolean" || typeof value === "string") return true;
   if (!isPlainObject(value)) return false;
+  if (Object.keys(value).some((k) => !BIND_KEYS.includes(k))) return false;
   const stringOrUndefined = (v: unknown) => v === undefined || typeof v === "string";
   return (
     stringOrUndefined(value.title) &&

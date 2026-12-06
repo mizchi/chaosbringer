@@ -9,3 +9,6 @@ export const s = `node:fs`;
 export const load = () => import("./core/index.js");
 /// <reference path="./shapes.d.ts" />
 // A prose mention of <reference types="node" /> is not a directive.
+import { root } from "@mizchi/roadrunner";
+import { sub } from "@mizchi/roadrunner/core";
+import { pt } from "@mizchi/roadrunner/playwright-types";

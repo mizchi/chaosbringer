@@ -72,6 +72,7 @@ describe("assertSessionSpec", () => {
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: -1 } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: 65536 } })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", bind: { port: 1.5 } })).toContain("bind must be");
+    expect(refusal({ engine: "chromium", mode: "launch", bind: { prot: 9222 } })).toContain("bind must be a boolean, a title string or { title, host, port }");
     expect(refusal({ engine: "chromium", mode: "launch", bind: ["t"] })).toContain("bind must be");
     expect(refusal({ engine: "chromium", mode: "launch", launchOptions: 5 })).toContain("launchOptions must be an object");
   });

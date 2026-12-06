@@ -1,7 +1,7 @@
 id: roadrunner-core-no-driver-import
 language: TypeScript
 severity: error
-message: "The roadrunner core must stay runtime-neutral (importable in a Worker). Import node:*, playwright* or puppeteer* only from an adapter entry (src/playwright, src/cdp), and never import an adapter entry from the core. No /// <reference types|lib> directive either: it re-admits Node/DOM globals for the whole build."
+message: "The roadrunner core must stay runtime-neutral (importable in a Worker). Import node:*, playwright* or puppeteer* only from an adapter entry (src/playwright, src/cdp), and never import an adapter entry from the core (by relative path or by the package's own name, @mizchi/roadrunner/playwright|cdp). No /// <reference types|lib> directive either: it re-admits Node/DOM globals for the whole build."
 note: "Scanned paths are packages/roadrunner/src/index.ts and packages/roadrunner/src/core (see scripts/check-boundaries.mjs). Driver types reach the core only through generic parameters such as PageHandle<NativePage>. Also matches relative paths into the adapter entries (./playwright/..., ../cdp): an adapter entry imports its driver, so reaching it from the core loads the driver transitively."
 rule:
   any:
@@ -10,12 +10,12 @@ rule:
       has:
         stopBy: end
         kind: string
-        regex: "^[`'\"](?:node:|@?playwright|@?puppeteer|(?:\\.\\.?/)+(?:playwright|cdp)(?:/|[`'\"]))"
+        regex: "^[`'\"](?:node:|@?playwright|@?puppeteer|(?:(?:\\.\\.?/)+|@mizchi/roadrunner/)(?:playwright|cdp)(?:/|[`'\"]))"
     # export ... from "x" / export * from "x"
     - kind: export_statement
       has:
         field: source
-        regex: "^[`'\"](?:node:|@?playwright|@?puppeteer|(?:\\.\\.?/)+(?:playwright|cdp)(?:/|[`'\"]))"
+        regex: "^[`'\"](?:node:|@?playwright|@?puppeteer|(?:(?:\\.\\.?/)+|@mizchi/roadrunner/)(?:playwright|cdp)(?:/|[`'\"]))"
     # import("x") / require("x")
     - kind: call_expression
       all:
@@ -30,7 +30,7 @@ rule:
               any:
                 - kind: string
                 - kind: template_string
-              regex: "^[`'\"](?:node:|@?playwright|@?puppeteer|(?:\\.\\.?/)+(?:playwright|cdp)(?:/|[`'\"]))"
+              regex: "^[`'\"](?:node:|@?playwright|@?puppeteer|(?:(?:\\.\\.?/)+|@mizchi/roadrunner/)(?:playwright|cdp)(?:/|[`'\"]))"
     # /// <reference types="..."/> or lib="...": re-admits globals (process, Buffer, DOM)
     # that the build's types: [] / lib: ["ES2022"] keep out, for the whole program.
     - kind: comment
