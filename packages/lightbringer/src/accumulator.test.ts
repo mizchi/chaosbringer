@@ -162,6 +162,12 @@ describe("PerfAccumulator", () => {
     expect(acc.sawDocument).toBe(true);
   });
 
+  it("ignores an empty about:blank payload's layout-shift support", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ url: "about:blank", layoutShiftSupported: true }));
+    expect(acc.layoutShiftSupported).toBe(false);
+  });
+
   it("accumulateSnapshot never claims layout-shift support", () => {
     const acc = accumulateSnapshot({ vitals: {}, longTasks: [], loaf: [], measures: [] }, 1_000_000);
     expect(acc.layoutShiftSupported).toBe(false);

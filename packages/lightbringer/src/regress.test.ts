@@ -17,6 +17,12 @@ describe("layoutShift regress", () => {
     const ok = regress({ x: { spans: [withLs(1)] } }, { x: { spans: [withLs(1.1)] } });
     expect(ok.regressions).toEqual([]);
   });
+  it("prints a sub-0.1 layoutShift change at the metric's precision", () => {
+    const r = regress({ x: { spans: [withLs(0.02)] } }, { x: { spans: [withLs(0.04)] } });
+    const out = formatRegress(r, { baselineLabel: "b", currentLabel: "c" });
+    expect(out.stdout[1]).toBe("\n  x\n    load / layoutShift.score  0.02 → 0.04  (+100%)  ✗");
+    expect(out.stderr).toEqual(["\n[regress] REGRESSIONS (1):", "  ✗ x / load.layoutShift.score 0.02 → 0.04 (+100%)"]);
+  });
   it("skips a span whose baseline has no layoutShift", () => {
     const r = regress({ x: { spans: [mspan("load", s(100))] } }, { x: { spans: [withLs(0.3)] } });
     expect(r.regressions).toEqual([]);

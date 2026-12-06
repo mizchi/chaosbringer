@@ -23,7 +23,9 @@ const printed = (spans: SpanReport[]) => {
   const spy = vi.spyOn(console, "log").mockImplementation(() => {});
   try {
     logSummary(report);
-    return spy.mock.calls.map((c) => String(c[0])).join("\n");
+    // The palette follows FORCE_COLOR / a TTY; match the plain text.
+    // oxlint-disable-next-line no-control-regex -- ESC is what the palette emits
+    return spy.mock.calls.map((c) => String(c[0])).join("\n").replace(/\x1b\[[0-9;]*m/g, "");
   } finally {
     spy.mockRestore();
   }

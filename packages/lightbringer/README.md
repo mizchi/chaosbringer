@@ -95,7 +95,8 @@ Per **span** (one `perf.measure(name, action)` region):
 - **layoutShift** (per-step layout shift) — the Layout Instability entries inside
   each span: `score` (sum of shift values not caused by recent input), `count`,
   `inputExcludedCount`, `maxValue`, and the top 5 shifted elements (`sources`:
-  `tag#id.class` selector, summed value, first/last rects). Present on every span
+  `selector` as `tag#id.class`, `value` summed over the shifts it took part in,
+  `count`, `previousRect` before the first and `currentRect` after the last). Present on every span
   when the browser supports `layout-shift` (zero when nothing moved). This is not
   CLS: CLS is the page's worst session window; the score is a per-step sum.
   `layoutShift` is budgetable (on `score`).

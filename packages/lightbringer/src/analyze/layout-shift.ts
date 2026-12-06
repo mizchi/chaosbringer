@@ -29,6 +29,7 @@ export interface EpochLayoutShift {
 
 /** One shifted element aggregated over the span's counted shifts. */
 export interface SpanLayoutShiftSource {
+  /** `tag#id.class`; null when the node is gone or has no element to name (printed as "(removed)") */
   selector: string | null;
   /** summed value of the counted entries this element appeared in */
   value: number;
@@ -87,19 +88,20 @@ export function buildSpanLayoutShift(
       if (agg) {
         agg.value += e.value;
         agg.count++;
-        agg.currentRect = src.cur;
+        agg.currentRect = [...src.cur];
       } else {
         bySelector.set(src.selector, {
           selector: src.selector,
           value: e.value,
           count: 1,
-          previousRect: src.prev,
-          currentRect: src.cur,
+          previousRect: [...src.prev],
+          currentRect: [...src.cur],
         });
       }
     }
   }
-  // Stable sort keeps first-seen order among equal values.
+  // Highest value first, then most shifts; the stable sort keeps first-seen
+  // order among sources equal on both.
   const sources = [...bySelector.values()]
     .sort((a, b) => b.value - a.value || b.count - a.count)
     .slice(0, LAYOUT_SHIFT_SOURCES_MAX)

@@ -59,7 +59,7 @@ export function isNoisy(med: number, p25: number, p75: number): boolean {
  * Per-metric decimals for medians that are too small for one decimal. Callers
  * (aggregate here, validate in chaosbringer) read this instead of hard-coding.
  */
-export const MEDIAN_DIGITS: Partial<Record<BudgetMetric, number>> = { layoutShift: SHIFT_DIGITS };
+export const MEDIAN_DIGITS: Readonly<Partial<Record<BudgetMetric, number>>> = Object.freeze({ layoutShift: SHIFT_DIGITS });
 
 /** Summarise a sample. Every number is rounded to `digits` decimals (default 1). */
 export function stat(values: readonly number[], digits = 1): Stat {
