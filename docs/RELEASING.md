@@ -26,11 +26,12 @@ kitesurf-faults imports its `./network` entry).
 release, which is published by hand once (a new package must exist on npm
 before its Trusted Publisher can be configured):
 
-1. On a checkout of the merge commit that carries the version to release,
-   build it (`pnpm -F @mizchi/roadrunner build`), remove `"private": true`
-   from `packages/roadrunner/package.json` **in the local checkout only**, and
-   run `just publish-bootstrap roadrunner` (`npm publish --access public`, no
-   `--provenance`). Do not commit the removal.
+1. On a checkout of the merge commit that carries the version to release:
+   1. Build it: `pnpm -F @mizchi/roadrunner build`.
+   2. Remove `"private": true` from `packages/roadrunner/package.json`
+      **in the local checkout only**. Do not commit the removal.
+   3. Run `just publish-bootstrap roadrunner` (`npm publish --access public`,
+      no `--provenance`).
 2. Configure its Trusted Publisher as below.
 3. Push the tag `roadrunner-v<version>` at that merge commit, so
    `check-publish-deps.mjs` can diff later changes against it.
