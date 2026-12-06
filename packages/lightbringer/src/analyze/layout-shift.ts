@@ -6,7 +6,7 @@
 // window (shifts < 1 s apart, window <= 5 s). A per-step sum says which step
 // moved the layout and by how much; it can exceed the page's CLS when a step
 // spans several session windows, or be lower when a window crosses span bounds.
-import { inEpochWindow, type EpochWindow } from "./util";
+import { inEpochWindow, roundTo, type EpochWindow } from "./util";
 
 /** DOMRect as [x, y, width, height] (CSS px). */
 export type Rect = [x: number, y: number, width: number, height: number];
@@ -57,7 +57,7 @@ export interface SpanLayoutShift {
 export const LAYOUT_SHIFT_SOURCES_MAX = 5;
 
 /** CLS-scale numbers need more than the report's usual 0.1 rounding. */
-const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+const SHIFT_DIGITS = 4;
 
 export function buildSpanLayoutShift(
   span: EpochWindow,
@@ -103,6 +103,6 @@ export function buildSpanLayoutShift(
   const sources = [...bySelector.values()]
     .sort((a, b) => b.value - a.value || b.count - a.count)
     .slice(0, LAYOUT_SHIFT_SOURCES_MAX)
-    .map((s) => ({ ...s, value: round4(s.value) }));
-  return { score: round4(score), count, inputExcludedCount, maxValue: round4(maxValue), sources };
+    .map((s) => ({ ...s, value: roundTo(s.value, SHIFT_DIGITS) }));
+  return { score: roundTo(score, SHIFT_DIGITS), count, inputExcludedCount, maxValue: roundTo(maxValue, SHIFT_DIGITS), sources };
 }

@@ -537,10 +537,11 @@ export function gatePerf(
       // kept for its noisy-p75 warning.
       // BUDGET_METRIC has MEDIAN_BUDGET_STAT's keys, so `get` above vouches
       // for this reader too.
-      const read = BUDGET_METRIC[metric as BudgetMetric];
+      const budgetMetric = metric as BudgetMetric;
+      const read = BUDGET_METRIC[budgetMetric];
       const measured = raw.map((s) => read(s)).filter((v): v is number => typeof v === "number");
       if (measured.length < raw.length) {
-        if (measured.length > 0) values[key]![metric] = median(measured, MEDIAN_DIGITS[metric as BudgetMetric]);
+        if (measured.length > 0) values[key]![metric] = median(measured, MEDIAN_DIGITS[budgetMetric]);
       } else {
         values[key]![metric] = get(span);
       }
