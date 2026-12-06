@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* **LoAF script attribution.** A span's `cpu` gets `loafScripts`, the top 5 script sources behind its long animation frames, each with `source`, `function`, `invoker`, `invokerType`, summed `durationMs` and `forcedLayoutMs`, and `count`. It also gets `forcedLayoutMs`, the span's total forced style + layout across those frames. Both are present only when a LoAF in the span reported scripts, so other spans' JSON is unchanged. They are report-only: no budget, median or `regress`. The summary prints a `↳ loaf` line under `cpu`.
+
 ## [0.5.1](https://github.com/mizchi/chaosbringer/compare/lightbringer-v0.5.0...lightbringer-v0.5.1) (2026-10-21)
 
 ### Bug Fixes

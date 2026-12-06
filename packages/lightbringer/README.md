@@ -81,7 +81,7 @@ Per **span** (one `perf.measure(name, action)` region):
   ask for (analytics, tag managers, ad tech, embedded widgets), broken down per
   domain (`network.thirdParty`). CPU spent by third-party scripts is attributed
   by the drilldown, which classifies each CPU-profiler frame by its script URL.
-- **cpu** — long task count, total blocking time, heaviest long task, LoAF.
+- **cpu** — long task count, total blocking time, heaviest long task, LoAF. When a span's long animation frames reported scripts, `cpu.loafScripts` lists the top 5 script sources (`source`, `function`, `invoker` / `invokerType` of the longest, summed `durationMs` / `forcedLayoutMs` over the kept scripts, `count`) and `cpu.forcedLayoutMs` is the span's total forced style + layout across those frames. Both are absent otherwise. Report-only: no budget, no regress. React and other delegating frameworks show up as their dispatcher (react-dom), not as your component.
 - **interaction** (per-step INP) — the worst interaction *inside each span*, split
   into input delay / processing / presentation (Event Timing). web-vitals reports
   one page-global worst INP; this tells you which step was janky and why (e.g. a
@@ -812,7 +812,7 @@ import {
   buildGlobalNetwork,
   diffMetrics, // Performance.getMetrics delta → style/layout/script/nodes
   buildTraceRender, // trace Paint/GPUTask → paint count / gpu ms
-  buildSpanCpu, // long task / LoAF → blocking ms
+  buildSpanCpu, // long task / LoAF → blocking ms, LoAF script attribution
   diffMemory,
   buildTrends, // repeated-step memory series → leak verdict
   buildCoverage, // V8/CSS coverage entries → used % per chunk (innermost-range)
