@@ -104,6 +104,7 @@ export function attributeInteraction(
   let styleAndLayoutMs = 0;
   const attributed: InteractionScript[] = [];
   for (const f of frames) {
+    // Deliberate departure from web-vitals, which adds end − 0 for a frame that did not render.
     if (f.epochStyleAndLayoutStart !== undefined) {
       styleAndLayoutMs += f.epochStart + f.duration - f.epochStyleAndLayoutStart;
     }

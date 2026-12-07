@@ -152,7 +152,10 @@ Per **span** (one `perf.measure(name, action)` region):
     without the inside-the-span condition). Only interaction events
     (`interactionId > 0`) count, since the collector keeps no others, so a
     non-interaction event in the same frame does not widen the bounds;
-  - a frame with no render phase adds no frame-level style + layout;
+  - a frame with no render phase (`styleAndLayoutStart` 0) adds no frame-level
+    style + layout. web-vitals adds `end − 0` for such a frame; lightbringer
+    adds nothing, so `styleAndLayoutMs` can be far below the page-level
+    `totalStyleAndLayoutDuration`;
   - paint is `nextPaint` minus the end of the last frame, as in web-vitals, so
     it is negative when the browser's 8 ms-rounded duration ends before that
     frame does; `unattributedMs` is the remainder;

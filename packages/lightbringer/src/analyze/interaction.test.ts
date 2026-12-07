@@ -129,7 +129,8 @@ describe("attributeInteraction", () => {
     expect(a.scripts![1]).toEqual({ intersectingMs: 30, forcedLayoutMs: 0, pauseMs: 0, subpart: "processing-duration" });
   });
 
-  it("a LoAF without styleAndLayoutStart adds no frame style+layout", () => {
+  it("a LoAF without styleAndLayoutStart adds no frame style+layout (web-vitals would add end − 0)", () => {
+    // Intended difference: webVitalsTotals does not apply to a frame that did not render.
     const loaf: AttributableLoaf = { epochStart: 1000, duration: 160, scripts: [named("h", 50)], scriptTimings: [t(1040, 50, 10, 0)] };
     expect(attributeInteraction(it0, [loaf])!.breakdown.styleAndLayoutMs).toBe(10);
   });
