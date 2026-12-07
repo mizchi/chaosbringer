@@ -106,6 +106,25 @@ Per **span** (one `perf.measure(name, action)` region):
   ask for (analytics, tag managers, ad tech, embedded widgets), broken down per
   domain (`network.thirdParty`). CPU spent by third-party scripts is attributed
   by the drilldown, which classifies each CPU-profiler frame by its script URL.
+- **request detail** (CDP) — each entry of a span's `network.requests[]` also
+  carries, when CDP reported it: `timing` (`queueMs`, `dnsMs`, `connectMs`,
+  `tlsMs`, `sendMs`, `waitMs`, `downloadMs`, from `Response.timing`),
+  `protocol` (`http/1.1`, `h2`, `h3`), `priority` (`initial`, the chain's
+  first-hop `initialPriority`, and `final`, after any
+  `resourceChangedPriority`), `earlyHints: true` (a 103 arrived) and
+  `serverTiming` (`name`, `durationMs`, `description` from the
+  `Server-Timing` header). A phase that did not happen is absent, never 0:
+  CDP's `-1`, DNS / connect / TLS on a reused connection, and DNS / connect /
+  TLS / send / wait on a cache hit. `report.networkFindings` names why
+  requests were late or slow: `lcpLowPriority` (the LCP image, matched by the
+  LCP attribution `url` against the request's first- or last-hop URL, was
+  requested below High priority — still reported when Chromium raised it
+  later), `connectionQueued` (a request on an HTTP/1.x origin queued more than
+  50 ms while at least 6 other requests to that origin, Chromium's per-host
+  connection limit, were in flight; up to 5) and `serverTime` (the slowest
+  requests that sent `Server-Timing`, with their wait time and entries; up to
+  5). The summary prints them under `request findings`. All of it is
+  report-only: no budget, median or `regress`.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):
@@ -939,6 +958,14 @@ Things that bite, learned from the accuracy probe:
   `encodedKB`, `busyMs`, `waves`, and `thirdParty` are computed over *all* the
   span's requests; only the per-request `requests[]` list is truncated, so a
   request-heavy page doesn't bloat every report.
+- **`connectionQueued` cannot tell a `page.route` hold from a full connection
+  pool.** A request a `page.route` handler holds (before `route.continue()`)
+  shows in CDP as the same long queue phase as one waiting for a free HTTP/1.x
+  connection. The finding needs 6 or more other requests to the origin in
+  flight over the queue, so a route that delays one or two requests is not
+  reported, but a route that delays a request while 6+ others to its origin
+  are in flight is. Read `connectionQueued` from a run without delaying
+  routes (fault injection) on that origin.
 - **First/third-party split is by registrable domain** (eTLD+1) using a compact
   built-in suffix set, not the full Public Suffix List. It's correct for common
   hosts (subdomains of your site count as first-party; `*.co.uk` etc. handled),
