@@ -39,7 +39,7 @@ description: >-
 # name. Entries are written only by runs of this repo's workflows, and a pull
 # request can read main's entries but cannot write them.
 #
-# Playwright runs from the repo root: the workspace's node-linker is hoisted,
+# Playwright runs from the repo root: the workspace's nodeLinker is hoisted,
 # so the root's playwright is the one every package runs (one version in the
 # lockfile). A package that ever gets its own would need its directory here.
 #
@@ -70,7 +70,7 @@ runs:
     # exactly; the restore-keys pick the newest entry by prefix.
     - name: Restore apt's archives
       id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/playwright-apt
         key: ${{ steps.key.outputs.base }}
@@ -165,7 +165,7 @@ runs:
     - name: Look for an entry holding these archives
       id: saved
       if: steps.collect.outputs.key != ''
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/playwright-apt
         key: ${{ steps.collect.outputs.key }}
@@ -173,7 +173,7 @@ runs:
 
     - name: Save apt's archives
       if: steps.collect.outputs.key != '' && steps.saved.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/playwright-apt
         key: ${{ steps.collect.outputs.key }}
