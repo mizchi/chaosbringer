@@ -1,6 +1,6 @@
 // Network findings from per-request CDP detail: why a request was scheduled
 // late or where its server time went. Pure: reads NetReq records.
-import { round } from "./util";
+import { inEpochWindow, round, type EpochWindow } from "./util";
 import type { NetReq } from "./network";
 import { finalPriority, isBelowHigh, queuedInterval, requestPhases, type ServerTimingEntry } from "./request-detail";
 
@@ -26,7 +26,10 @@ export interface LowPriorityLcp {
 /** (b) A request that waited for a connection behind HTTP/1.x's per-host limit. */
 export interface QueuedRequest {
   url: string;
-  /** the span the request started in; absent when it started outside every span */
+  /**
+   * the span the request started in (on a boundary two spans share, the
+   * earlier one); absent when it started outside every span
+   */
   span?: string;
   origin: string;
   protocol: string;
@@ -38,7 +41,10 @@ export interface QueuedRequest {
 /** (c) A request's server time, split by its `Server-Timing`. */
 export interface ServerTimeSplit {
   url: string;
-  /** the span the request started in; absent when it started outside every span */
+  /**
+   * the span the request started in (on a boundary two spans share, the
+   * earlier one); absent when it started outside every span
+   */
   span?: string;
   /** start until loadingFinished or loadingFailed; absent while unfinished */
   durationMs?: number;
@@ -71,7 +77,7 @@ export function buildNetworkFindings(
   spans: readonly SpanWindow[] = [],
 ): NetworkFindings | undefined {
   const lcp = lowPriorityLcp(reqs, lcpUrl, documentStart);
-  const spanOf = (r: NetReq) => spans.find((s) => r.startEpochMs >= s.startEpochMs && r.startEpochMs <= s.endEpochMs)?.name;
+  const spanOf = (r: NetReq) => spans.find((s) => inEpochWindow(r.startEpochMs, s))?.name;
   const queued = connectionQueued(reqs, spanOf);
   const server = serverTime(reqs, spanOf);
   if (!lcp && queued.length === 0 && server.length === 0) return undefined;
@@ -111,11 +117,7 @@ function originOf(url: string): string | undefined {
 }
 
 /** A span's name and window (epoch ms), as the report's spans carry them. */
-export interface SpanWindow {
-  name: string;
-  startEpochMs: number;
-  endEpochMs: number;
-}
+export type SpanWindow = EpochWindow & { name: string };
 
 type SpanOf = (r: NetReq) => string | undefined;
 

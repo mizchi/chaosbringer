@@ -37,7 +37,7 @@ export type {
   ServerTimingEntry,
 } from "./request-detail";
 export { buildNetworkFindings, peakOverlap, QUEUE_FINDING_MS, HTTP1_CONNECTIONS_PER_HOST } from "./request-findings";
-export type { NetworkFindings, LowPriorityLcp, QueuedRequest, ServerTimeSplit } from "./request-findings";
+export type { NetworkFindings, LowPriorityLcp, QueuedRequest, ServerTimeSplit, SpanWindow } from "./request-findings";
 
 export { diffMetrics, buildTraceRender, buildSpanCpu } from "./render";
 export type { SpanRender, SpanCpu, LoafScriptReport, TraceEvent } from "./render";
