@@ -359,6 +359,28 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
             (it.count > 1 ? p.dim(`  ${it.count} interactions`) : ""),
         ),
       );
+      // What made it slow (LoAF join): the longest in-window script, then the split.
+      const culprit = it.scripts?.[0];
+      if (culprit) {
+        const where =
+          culprit.source === undefined
+            ? "(outside its frame's 5 longest scripts)"
+            : (culprit.source ? shortenUrl(culprit.source) : "(no url)") + (culprit.function ? `:${culprit.function}` : "");
+        const extra = [
+          culprit.forcedLayoutMs > 0 ? `layout ${culprit.forcedLayoutMs}ms` : "",
+          culprit.pauseMs > 0 ? `pause ${culprit.pauseMs}ms` : "",
+        ].filter(Boolean).join(", ");
+        lines.push(
+          `      ${p.dim("↳ culprit")} ${p.cyan(`${culprit.invokerType ?? "script"} ${where} ${culprit.intersectingMs}ms in ${culprit.subpart}`)}` +
+            (extra ? p.dim(` (${extra})`) : ""),
+        );
+      }
+      if (it.breakdown) {
+        const b = it.breakdown;
+        lines.push(
+          `      ${p.dim("↳ split  ")} ${p.dim(`script ${b.scriptMs} / layout ${b.styleAndLayoutMs} / paint ${b.paintMs} / other ${b.unattributedMs}ms`)}`,
+        );
+      }
     }
     // only surface frames when there's actually a hitch (static spans sit at ~60fps)
     if (s.frames && (s.frames.droppedFrames > 0 || s.frames.longestFrameMs > 33)) {
