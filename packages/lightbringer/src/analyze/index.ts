@@ -28,6 +28,14 @@ export type {
   NetReq,
   CdpInitiator,
 } from "./network";
+export { parseServerTiming, requestPhases, queuedInterval, isBelowHigh, requestDetail } from "./request-detail";
+export type {
+  CdpResourceTiming,
+  RequestPhases,
+  RequestPriority,
+  RequestDetail,
+  ServerTimingEntry,
+} from "./request-detail";
 
 export { diffMetrics, buildTraceRender, buildSpanCpu } from "./render";
 export type { SpanRender, SpanCpu, LoafScriptReport, TraceEvent } from "./render";

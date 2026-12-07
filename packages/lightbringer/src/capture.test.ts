@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { NetworkRecorder, PAGE_SCOPE } from "./capture";
+import type { CDPSession } from "playwright";
+import { NetworkRecorder, PAGE_SCOPE, startNetworkCapture } from "./capture";
 import { buildSpanNetwork } from "./analyze/network";
 
 // Network events of one page arrive from several CDP targets: the page's own
@@ -25,6 +26,31 @@ const finished = (requestId: string, atMs: number, bytes: number) => ({
   encodedDataLength: bytes,
 });
 const at = (ms: number) => WALL0 * 1000 + ms;
+
+// Recorded shapes (Chromium, devtools-protocol Network.ResourceTiming): every
+// field but requestTime is ms relative to requestTime; -1 = not applicable.
+const NO = -1;
+const timing = (over: Record<string, number> = {}) => ({
+  requestTime: 100.01, proxyStart: NO, proxyEnd: NO,
+  dnsStart: 0.5, dnsEnd: 2, connectStart: 2, connectEnd: 10, sslStart: 4, sslEnd: 10,
+  workerStart: NO, workerReady: NO, workerFetchStart: NO, workerRespondWithSettled: NO,
+  sendStart: 10.2, sendEnd: 10.4, pushStart: 0, pushEnd: 0,
+  receiveHeadersStart: 50.1, receiveHeadersEnd: 50.6,
+  ...over,
+});
+const received = (requestId: string, response: Record<string, unknown>, type = "Image") => ({
+  requestId,
+  type,
+  timestamp: 100.06,
+  response: { url: "http://a.test/i.png", status: 200, mimeType: "image/png", connectionReused: false, protocol: "http/1.1", headers: {}, ...response },
+});
+const withPriority = <E extends { request: { url: string } }>(ev: E, initialPriority: string) => ({
+  ...ev,
+  request: { ...ev.request, initialPriority },
+});
+/** the one span-detail entry the recorder's requests produce over [0, 100) ms */
+const detailOf = (r: NetworkRecorder, url = "http://a.test/i.png") =>
+  buildSpanNetwork({ startEpochMs: at(0), endEpochMs: at(100) }, r.requests(), "a.test").requests.find((q) => q.url === url)!;
 
 describe("NetworkRecorder", () => {
   it("keeps the same requestId from two targets as two requests", () => {
@@ -132,5 +158,118 @@ describe("NetworkRecorder", () => {
     expect(b.encodedKB).toBe(1);
     expect(b.settledMs).toBe(100);
     expect(b.settledUnfinished).toBeUndefined();
+  });
+});
+
+describe("NetworkRecorder: per-request detail", () => {
+  it("derives every phase of a fresh TLS connection, with protocol and priority", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", withPriority(sent("1", "http://a.test/i.png", 0, "Image"), "Low"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", { timing: timing() }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 1000));
+    const d = detailOf(r);
+    // queue = (requestTime - start) 10 ms + dnsStart 0.5; connect = sslStart - connectStart;
+    // wait = receiveHeadersStart - sendEnd; download = end - (start + 10 + receiveHeadersEnd)
+    expect(d.timing).toEqual({ queueMs: 10.5, dnsMs: 1.5, connectMs: 2, tlsMs: 6, sendMs: 0.2, waitMs: 39.7, downloadMs: 19.4 });
+    expect(d.protocol).toBe("http/1.1");
+    expect(d.priority).toEqual({ initial: "Low", final: "Low" });
+    expect(d).not.toHaveProperty("earlyHints");
+    expect(d).not.toHaveProperty("serverTiming");
+  });
+
+  it("omits DNS / connect / TLS on a reused connection", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", {
+      connectionReused: true,
+      timing: timing({ dnsStart: NO, dnsEnd: NO, connectStart: NO, connectEnd: NO, sslStart: NO, sslEnd: NO, sendStart: 0.3, sendEnd: 0.4, receiveHeadersStart: 20.4, receiveHeadersEnd: 20.9 }),
+    }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 1000));
+    expect(detailOf(r).timing).toEqual({ queueMs: 10.3, sendMs: 0.1, waitMs: 20, downloadMs: 49.1 });
+  });
+
+  it("omits a phase whose CDP timing is -1 on a fresh connection (cached DNS, plain HTTP)", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", {
+      timing: timing({ dnsStart: NO, dnsEnd: NO, sslStart: NO, sslEnd: NO, connectStart: 0.2, connectEnd: 1.2, sendStart: 1.3, sendEnd: 1.4, receiveHeadersStart: 30, receiveHeadersEnd: 30.5 }),
+    }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 1000));
+    expect(detailOf(r).timing).toEqual({ queueMs: 10.2, connectMs: 1, sendMs: 0.1, waitMs: 28.6, downloadMs: 39.5 });
+  });
+
+  it("omits the network phases of a cache hit, and all timing for a memory-cache hit", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", { fromDiskCache: true, timing: timing() }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 0));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("2", "http://a.test/m.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.requestServedFromCache", { requestId: "2" });
+    // Chromium follows a memory-cache hit with responseReceived carrying the
+    // ORIGINAL load's timing (requestTime before this request started).
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("2", { timing: timing({ requestTime: 99.0 }) }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("2", 5, 0));
+    expect(detailOf(r).timing).toEqual({ queueMs: 10.5, downloadMs: 19.4 });
+    expect(detailOf(r, "http://a.test/m.png")).not.toHaveProperty("timing");
+  });
+
+  it("keeps a changed priority, the Early Hints flag and Server-Timing", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", withPriority(sent("1", "http://a.test/i.png", 0, "Image"), "Low"));
+    r.handle(PAGE_SCOPE, "Network.resourceChangedPriority", { requestId: "1", newPriority: "High", timestamp: 100.02 });
+    r.handle(PAGE_SCOPE, "Network.responseReceivedEarlyHints", { requestId: "1", headers: { link: "</a.css>; rel=preload" } });
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", { headers: { "server-timing": "db;dur=12" } }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 1000));
+    const d = detailOf(r);
+    expect(d.priority).toEqual({ initial: "Low", final: "High" });
+    expect(d.earlyHints).toBe(true);
+    expect(d.serverTiming).toEqual([{ name: "db", durationMs: 12 }]);
+    expect(d).not.toHaveProperty("timing");
+  });
+
+  it("keeps the first hop's URL and initial priority beside the last hop of a redirect", () => {
+    const r = new NetworkRecorder();
+    r.handle("C", "Network.requestWillBeSent", withPriority(sent("9", "http://a.test/old.jpg", 0, "Image"), "Low"));
+    r.handle("C", "Network.requestWillBeSent", {
+      ...withPriority(sent("9", "http://cdn.a.test/new.jpg", 5, "Image"), "High"),
+      redirectResponse: { status: 302 },
+    });
+    r.handle("C", "Network.loadingFinished", finished("9", 9, 10));
+    const [q] = r.requests();
+    // attribution stays last-hop
+    expect(q).toMatchObject({ url: "http://cdn.a.test/new.jpg", firstUrl: "http://a.test/old.jpg", initialPriority: "Low", priority: "High" });
+  });
+
+  it("does not carry a previous record's first hop without a redirectResponse", () => {
+    const r = new NetworkRecorder();
+    r.handle("C", "Network.requestWillBeSent", withPriority(sent("9", "http://b.test/old", 0), "Low"));
+    r.handle("C", "Network.requestWillBeSent", withPriority(sent("9", "http://b.test/new", 5), "High"));
+    const [q] = r.requests();
+    expect(q).not.toHaveProperty("firstUrl");
+    expect(q!.initialPriority).toBe("High");
+  });
+});
+
+describe("startNetworkCapture", () => {
+  it("listens to resourceChangedPriority and responseReceivedEarlyHints, and stops with the rest", async () => {
+    const listeners = new Map<string, Set<(p: unknown) => void>>();
+    const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((fn) => fn(p));
+    const client = {
+      on: (ev: string, fn: (p: unknown) => void) => {
+        (listeners.get(ev) ?? listeners.set(ev, new Set()).get(ev)!).add(fn);
+      },
+      off: (ev: string, fn: (p: unknown) => void) => {
+        listeners.get(ev)?.delete(fn);
+      },
+      send: async () => ({}),
+    };
+    const cap = await startNetworkCapture(client as unknown as CDPSession, { childTargets: false });
+    emit("Network.requestWillBeSent", withPriority(sent("1", "http://a.test/i.png", 0, "Image"), "Low"));
+    emit("Network.resourceChangedPriority", { requestId: "1", newPriority: "High", timestamp: 100.01 });
+    emit("Network.responseReceivedEarlyHints", { requestId: "1", headers: {} });
+    expect(cap.requests()[0]).toMatchObject({ initialPriority: "Low", priority: "High", earlyHints: true });
+    await cap.stop();
+    emit("Network.resourceChangedPriority", { requestId: "1", newPriority: "VeryLow", timestamp: 100.02 });
+    expect(cap.requests()[0]!.priority).toBe("High");
   });
 });

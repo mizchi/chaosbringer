@@ -1,6 +1,7 @@
 // Network analysis: CDP Network.* records → per-span / scenario network breakdown
 // (bytes, busy time, waterfall depth, third-party slice, request initiators).
 // Pure: consumes plain NetReq records produced by the capture layer.
+import { requestDetail, type CdpResourceTiming, type RequestDetail, type ServerTimingEntry } from "./request-detail";
 import { round, type EpochWindow } from "./util";
 
 /**
@@ -121,6 +122,11 @@ export interface SpanNetwork {
    * request of the span was over).
    */
   settledUnfinished?: true;
+  /**
+   * Each entry also carries the request's RequestDetail (timing phases,
+   * protocol, priority, Early Hints, Server-Timing), each key absent without
+   * data.
+   */
   requests: Array<{
     url: string;
     type: string;
@@ -153,7 +159,7 @@ export interface SpanNetwork {
      * `foregroundWaves`): a poll repeating its URL, not a duplicate fetch
      */
     polled?: true;
-  }>;
+  } & RequestDetail>;
 }
 
 export interface NetworkReport {
@@ -193,6 +199,22 @@ export interface NetReq {
   initiator?: Initiator;
   /** served from disk / memory / prefetch / service-worker cache (no network fetch) */
   fromCache?: boolean;
+  /** CDP Response.timing of the last hop, raw; phases are derived at report time (request-detail) */
+  timing?: CdpResourceTiming;
+  /** CDP Response.connectionReused (true only) */
+  connectionReused?: true;
+  /** CDP Response.protocol */
+  protocol?: string;
+  /** `request.initialPriority` of the chain's first `requestWillBeSent` */
+  initialPriority?: string;
+  /** latest priority: the last hop's initialPriority, then `resourceChangedPriority` */
+  priority?: string;
+  /** the chain's first hop URL; set only when it redirected (attribution stays last-hop) */
+  firstUrl?: string;
+  /** a 103 Early Hints response arrived (`responseReceivedEarlyHints`) */
+  earlyHints?: true;
+  /** parsed `Server-Timing` of the response; set only when non-empty */
+  serverTiming?: ServerTimingEntry[];
 }
 
 /** CDP initiator shape (only the fields we read). */
@@ -678,6 +700,7 @@ export function buildSpanNetwork(
       ...(r.endEpochMs == null && r.failedEpochMs == null ? { unfinished: true as const } : {}),
       ...(r.endEpochMs == null && r.failedEpochMs != null ? { failed: true as const } : {}),
       ...(polled ? { polled: true as const } : {}),
+      ...requestDetail(r),
     });
     tpRecords.push({
       url: r.url,

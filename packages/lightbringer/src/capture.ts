@@ -5,6 +5,7 @@ import {
   type NetReq,
   type CdpInitiator,
 } from "./analyze/network";
+import { parseServerTiming, type CdpResourceTiming } from "./analyze/request-detail";
 import type { TraceEvent } from "./analyze/render";
 import {
   cdpEndpoint,
@@ -47,6 +48,8 @@ export class NetworkRecorder {
   private readonly reqs = new Map<string, NetReq>();
   /** latest Document request by bare requestId (navigation ids are browser-wide) */
   private readonly documents = new Map<string, NetReq>();
+  /** requests answered by `requestServedFromCache` (memory cache); not reported, `fromCache` keeps its meaning */
+  private readonly servedFromMemory = new WeakSet<NetReq>();
 
   /** Feed one CDP event (`Network.*`); others are ignored. */
   handle(scope: string, method: string, params: unknown): void {
@@ -54,14 +57,17 @@ export class NetworkRecorder {
       case "Network.requestWillBeSent": {
         const p = params as {
           requestId: string;
-          request: { url: string };
+          request: { url: string; initialPriority?: string };
           type?: string;
           timestamp: number;
           wallTime: number;
           initiator?: CdpInitiator;
+          redirectResponse?: unknown;
         };
         // A redirect re-sends the same requestId: the chain is one request
-        // (its last hop), as it always was.
+        // (its last hop), as it always was. Only its first hop's URL and
+        // initial priority are carried over.
+        const prev = p.redirectResponse ? this.reqs.get(key(scope, p.requestId)) : undefined;
         const r: NetReq = {
           url: p.request.url,
           type: p.type ?? "Other",
@@ -69,6 +75,10 @@ export class NetworkRecorder {
           startEpochMs: p.wallTime * 1000,
           initiator: summarizeInitiator(p.initiator),
         };
+        const initialPriority = prev ? prev.initialPriority : p.request.initialPriority;
+        if (initialPriority) r.initialPriority = initialPriority;
+        if (p.request.initialPriority) r.priority = p.request.initialPriority;
+        if (prev) r.firstUrl = prev.firstUrl ?? prev.url;
         this.reqs.set(key(scope, p.requestId), r);
         if (r.type === "Document") this.documents.set(p.requestId, r);
         return;
@@ -82,6 +92,10 @@ export class NetworkRecorder {
             fromDiskCache?: boolean;
             fromPrefetchCache?: boolean;
             fromServiceWorker?: boolean;
+            protocol?: string;
+            connectionReused?: boolean;
+            timing?: CdpResourceTiming;
+            headers?: Record<string, unknown>;
           };
         };
         const r = this.find(scope, p.requestId);
@@ -94,12 +108,40 @@ export class NetworkRecorder {
           p.response?.fromServiceWorker
         )
           r.fromCache = true;
+        if (p.response?.protocol) r.protocol = p.response.protocol;
+        if (p.response?.connectionReused) r.connectionReused = true;
+        // A memory-cache hit's responseReceived carries the original load's
+        // timing; any timing that starts before this request did is stale.
+        if (
+          p.response?.timing &&
+          !this.servedFromMemory.has(r) &&
+          p.response.timing.requestTime >= r.startMono - 0.001
+        )
+          r.timing = p.response.timing;
+        const serverTiming = parseServerTiming(p.response?.headers);
+        if (serverTiming.length > 0) r.serverTiming = serverTiming;
         return;
       }
       // memory-cache hits don't carry a response body; they fire this instead
       case "Network.requestServedFromCache": {
         const r = this.find(scope, (params as { requestId: string }).requestId);
-        if (r) r.fromCache = true;
+        if (r) {
+          r.fromCache = true;
+          this.servedFromMemory.add(r);
+        }
+        return;
+      }
+      // the browser re-prioritised the request (an image found in the viewport)
+      case "Network.resourceChangedPriority": {
+        const p = params as { requestId: string; newPriority?: string };
+        const r = this.find(scope, p.requestId);
+        if (r && p.newPriority) r.priority = p.newPriority;
+        return;
+      }
+      // a 103 Early Hints response (experimental CDP event: { requestId, headers })
+      case "Network.responseReceivedEarlyHints": {
+        const r = this.find(scope, (params as { requestId: string }).requestId);
+        if (r) r.earlyHints = true;
         return;
       }
       case "Network.loadingFinished": {
@@ -149,6 +191,8 @@ const NETWORK_EVENTS = [
   "Network.requestWillBeSent",
   "Network.responseReceived",
   "Network.requestServedFromCache",
+  "Network.resourceChangedPriority",
+  "Network.responseReceivedEarlyHints",
   "Network.loadingFinished",
   "Network.loadingFailed",
 ] as const;

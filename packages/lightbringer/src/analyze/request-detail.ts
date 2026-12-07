@@ -2,6 +2,9 @@
 // priority, protocol, Server-Timing. Pure: reads NetReq records produced by
 // the capture layer (capture.NetworkRecorder).
 
+import type { NetReq } from "./network";
+import { round } from "./util";
+
 /** One `Server-Timing` metric (name, optional `dur` in ms, optional `desc`). */
 export interface ServerTimingEntry {
   name: string;
@@ -54,4 +57,116 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
     }
   }
   return e;
+}
+
+/** The `Network.ResourceTiming` fields read here (CDP; -1 = not applicable). */
+export interface CdpResourceTiming {
+  /** monotonic seconds; every other field is ms relative to it */
+  requestTime: number;
+  proxyStart?: number;
+  dnsStart?: number;
+  dnsEnd?: number;
+  connectStart?: number;
+  connectEnd?: number;
+  sslStart?: number;
+  sslEnd?: number;
+  sendStart?: number;
+  sendEnd?: number;
+  receiveHeadersStart?: number;
+  receiveHeadersEnd?: number;
+}
+
+/**
+ * Where a request's time went (ms). A phase that did not happen is absent,
+ * never 0: CDP's -1, DNS / connect / TLS on a reused connection, and
+ * DNS / connect / TLS / send / server wait on a cache hit.
+ */
+export interface RequestPhases {
+  /** request start until it got a connection (queueing + stalled) */
+  queueMs?: number;
+  dnsMs?: number;
+  /** TCP connect, TLS excluded */
+  connectMs?: number;
+  tlsMs?: number;
+  sendMs?: number;
+  /** request sent until the first response header byte (server time + RTT) */
+  waitMs?: number;
+  /** response headers received until loadingFinished */
+  downloadMs?: number;
+}
+
+export interface RequestPriority {
+  /** the chain's first hop `request.initialPriority` */
+  initial: string;
+  /** the latest: the last hop's initialPriority, then `resourceChangedPriority` */
+  final: string;
+}
+
+/** What `buildSpanNetwork` adds to a request's detail entry; each key absent without data. */
+export interface RequestDetail {
+  timing?: RequestPhases;
+  /** CDP Response.protocol: "http/1.1", "h2", "h3", ... */
+  protocol?: string;
+  priority?: RequestPriority;
+  /** a 103 Early Hints response arrived for the request */
+  earlyHints?: true;
+  serverTiming?: ServerTimingEntry[];
+}
+
+const ok = (n: number | undefined): n is number => n != null && n >= 0;
+
+/** ms from the request's start until it left the queue (got a connection). */
+function queueEndOffsetMs(r: NetReq): number | undefined {
+  const t = r.timing;
+  if (!t) return undefined;
+  const firstNet = [t.proxyStart, t.dnsStart, t.connectStart, t.sendStart].find(ok);
+  if (firstNet == null) return undefined;
+  return Math.max(0, (t.requestTime - r.startMono) * 1000 + firstNet);
+}
+
+/** When the request sat in the queue (epoch ms), from its CDP timing; undefined without one. */
+export function queuedInterval(r: NetReq): [number, number] | undefined {
+  const q = queueEndOffsetMs(r);
+  return q == null ? undefined : [r.startEpochMs, r.startEpochMs + q];
+}
+
+export function requestPhases(r: NetReq): RequestPhases | undefined {
+  const t = r.timing;
+  if (!t) return undefined;
+  const out: RequestPhases = {};
+  const queue = queueEndOffsetMs(r);
+  if (queue != null) out.queueMs = round(queue);
+  const cache = r.fromCache === true;
+  const fresh = !cache && !r.connectionReused;
+  if (fresh && ok(t.dnsStart) && ok(t.dnsEnd)) out.dnsMs = round(t.dnsEnd - t.dnsStart);
+  if (fresh && ok(t.connectStart) && ok(t.connectEnd))
+    out.connectMs = round((ok(t.sslStart) ? t.sslStart : t.connectEnd) - t.connectStart);
+  if (fresh && ok(t.sslStart) && ok(t.sslEnd)) out.tlsMs = round(t.sslEnd - t.sslStart);
+  if (!cache && ok(t.sendStart) && ok(t.sendEnd)) out.sendMs = round(t.sendEnd - t.sendStart);
+  const headers = ok(t.receiveHeadersStart) ? t.receiveHeadersStart : t.receiveHeadersEnd;
+  if (!cache && ok(t.sendEnd) && ok(headers)) out.waitMs = round(headers - t.sendEnd);
+  if (r.endEpochMs != null && ok(t.receiveHeadersEnd)) {
+    const headersEnd = r.startEpochMs + (t.requestTime - r.startMono) * 1000 + t.receiveHeadersEnd;
+    out.downloadMs = round(Math.max(0, r.endEpochMs - headersEnd));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const PRIORITY_RANK: Readonly<Record<string, number>> = { VeryLow: 0, Low: 1, Medium: 2, High: 3, VeryHigh: 4 };
+
+/** true for a known CDP ResourcePriority below High (VeryLow / Low / Medium). */
+export function isBelowHigh(priority: string | undefined): boolean {
+  const rank = priority == null ? undefined : PRIORITY_RANK[priority];
+  return rank != null && rank < PRIORITY_RANK.High!;
+}
+
+export function requestDetail(r: NetReq): RequestDetail {
+  const timing = requestPhases(r);
+  return {
+    ...(timing ? { timing } : {}),
+    ...(r.protocol ? { protocol: r.protocol } : {}),
+    ...(r.initialPriority ? { priority: { initial: r.initialPriority, final: r.priority ?? r.initialPriority } } : {}),
+    ...(r.earlyHints ? { earlyHints: true as const } : {}),
+    ...(r.serverTiming && r.serverTiming.length > 0 ? { serverTiming: r.serverTiming } : {}),
+  };
 }
