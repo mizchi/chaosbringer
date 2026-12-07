@@ -197,6 +197,25 @@ const withWait = (url: string, totalMs: number, waitMs: number): NetReq =>
     timing: { requestTime: 0, sendStart: 0.5, sendEnd: 1, receiveHeadersStart: 1 + waitMs, receiveHeadersEnd: 1 + waitMs },
   });
 
+describe("findings name the span a request started in", () => {
+  const spans = [
+    { name: "load", startEpochMs: T0 - 100, endEpochMs: T0 + 5 },
+    { name: "click", startEpochMs: T0 + 5, endEpochMs: T0 + 1000 },
+  ];
+
+  it("labels connectionQueued and serverTime entries with the first span whose window holds the start", () => {
+    const f = buildNetworkFindings([...parallel("http://a.test", 6), queued("http://a.test/q", 300), withWait("http://a.test/api", 400, 300)], undefined, undefined, spans);
+    expect(f?.connectionQueued?.[0]?.span).toBe("click");
+    expect(f?.serverTime?.[0]?.span).toBe("load");
+  });
+
+  it("leaves span out for a request outside every span, or with no spans given", () => {
+    const outside = { ...withWait("http://a.test/late", 400, 300), startEpochMs: T0 + 5000, endEpochMs: T0 + 5400 };
+    expect(buildNetworkFindings([outside], undefined, undefined, spans)?.serverTime?.[0]).not.toHaveProperty("span");
+    expect(buildNetworkFindings([withWait("http://a.test/api", 400, 300)], undefined)?.serverTime?.[0]).not.toHaveProperty("span");
+  });
+});
+
 describe("finding (c): server time split by Server-Timing, longest server wait first", () => {
   it("ranks by server wait, not total duration", () => {
     const slowBeacon = withWait("http://a.test/beacon", 900, 5);

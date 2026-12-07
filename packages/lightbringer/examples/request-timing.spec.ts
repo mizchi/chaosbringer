@@ -132,11 +132,11 @@ test("reports per-request timing, priority, protocol and Server-Timing, with fin
   const f = report.networkFindings!;
   // (b) the requests past the 6th waited for a connection
   expect(f.connectionQueued?.length).toBeGreaterThanOrEqual(1);
-  expect(f.connectionQueued![0]).toMatchObject({ origin: origin(), protocol: "http/1.1" });
+  expect(f.connectionQueued![0]).toMatchObject({ span: report.spans[0]!.name, origin: origin(), protocol: "http/1.1" });
   expect(f.connectionQueued![0]!.inFlight).toBeGreaterThanOrEqual(6);
   expect(f.connectionQueued![0]!.queueMs).toBeGreaterThan(SLOW_MS / 2);
   // (c)
-  expect(f.serverTime?.[0]).toMatchObject({ url: `${origin()}/api/data` });
+  expect(f.serverTime?.[0]).toMatchObject({ url: `${origin()}/api/data`, span: report.spans[0]!.name });
 
   // (a) the hero is the LCP and Chromium requests images below High
   const hero = reqs.find((r) => r.url === `${origin()}/hero.png`)!;

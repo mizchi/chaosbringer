@@ -26,6 +26,8 @@ export interface LowPriorityLcp {
 /** (b) A request that waited for a connection behind HTTP/1.x's per-host limit. */
 export interface QueuedRequest {
   url: string;
+  /** the span the request started in; absent when it started outside every span */
+  span?: string;
   origin: string;
   protocol: string;
   queueMs: number;
@@ -36,6 +38,8 @@ export interface QueuedRequest {
 /** (c) A request's server time, split by its `Server-Timing`. */
 export interface ServerTimeSplit {
   url: string;
+  /** the span the request started in; absent when it started outside every span */
+  span?: string;
   /** start until loadingFinished or loadingFailed; absent while unfinished */
   durationMs?: number;
   /** request sent until first header byte, when CDP timing is known */
@@ -58,15 +62,18 @@ export interface NetworkFindings {
 /**
  * The run's findings; undefined when there are none (the report then has no key).
  * `documentStart` is the last document's time origin (epoch ms), where its LCP load can start.
+ * `spans` name the span each list entry's request started in.
  */
 export function buildNetworkFindings(
   reqs: NetReq[],
   lcpUrl: string | undefined,
   documentStart?: number,
+  spans: readonly SpanWindow[] = [],
 ): NetworkFindings | undefined {
   const lcp = lowPriorityLcp(reqs, lcpUrl, documentStart);
-  const queued = connectionQueued(reqs);
-  const server = serverTime(reqs);
+  const spanOf = (r: NetReq) => spans.find((s) => r.startEpochMs >= s.startEpochMs && r.startEpochMs <= s.endEpochMs)?.name;
+  const queued = connectionQueued(reqs, spanOf);
+  const server = serverTime(reqs, spanOf);
   if (!lcp && queued.length === 0 && server.length === 0) return undefined;
   return {
     ...(lcp ? { lcpLowPriority: lcp } : {}),
@@ -103,7 +110,22 @@ function originOf(url: string): string | undefined {
   }
 }
 
-function connectionQueued(reqs: NetReq[]): QueuedRequest[] {
+/** A span's name and window (epoch ms), as the report's spans carry them. */
+export interface SpanWindow {
+  name: string;
+  startEpochMs: number;
+  endEpochMs: number;
+}
+
+type SpanOf = (r: NetReq) => string | undefined;
+
+/** `{ span }` when the request started inside a span, else nothing (the key stays absent). */
+const spanField = (spanOf: SpanOf, r: NetReq) => {
+  const span = spanOf(r);
+  return span != null ? { span } : {};
+};
+
+function connectionQueued(reqs: NetReq[], spanOf: SpanOf): QueuedRequest[] {
   const origins = new Map<NetReq, string | undefined>();
   const originOfReq = (r: NetReq) => {
     if (!origins.has(r)) origins.set(r, originOf(r.url));
@@ -128,7 +150,7 @@ function connectionQueued(reqs: NetReq[]): QueuedRequest[] {
     // socket was just freed, so that count reads 5 with a full pool
     const inFlight = peakOverlap(q, others);
     if (inFlight < HTTP1_CONNECTIONS_PER_HOST) continue;
-    out.push({ url: r.url, origin, protocol: r.protocol!, queueMs: round(q[1] - q[0]), inFlight });
+    out.push({ url: r.url, ...spanField(spanOf, r), origin, protocol: r.protocol!, queueMs: round(q[1] - q[0]), inFlight });
   }
   return out.sort((a, b) => b.queueMs - a.queueMs).slice(0, FINDINGS_LIMIT);
 }
@@ -153,7 +175,7 @@ export function peakOverlap([from, to]: [number, number], intervals: Array<[numb
   return peak;
 }
 
-function serverTime(reqs: NetReq[]): ServerTimeSplit[] {
+function serverTime(reqs: NetReq[], spanOf: SpanOf): ServerTimeSplit[] {
   const out: ServerTimeSplit[] = [];
   for (const r of reqs) {
     if (!r.serverTiming?.length) continue;
@@ -161,6 +183,7 @@ function serverTime(reqs: NetReq[]): ServerTimeSplit[] {
     const end = r.endEpochMs ?? r.failedEpochMs;
     out.push({
       url: r.url,
+      ...spanField(spanOf, r),
       ...(end != null ? { durationMs: round(end - r.startEpochMs) } : {}),
       ...(waitMs != null ? { waitMs } : {}),
       serverTiming: r.serverTiming,

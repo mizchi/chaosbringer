@@ -149,6 +149,9 @@ Per **span** (one `perf.measure(name, action)` region):
     without a `waitMs` (no CDP timing, or a service-worker response) follow, by
     total duration. Failed or unfinished requests whose headers arrived are
     included, with `durationMs` only when they ended; up to 5.
+  - Each `connectionQueued` and `serverTime` entry carries `span`, the name of
+    the span its request started in (absent when it started outside every
+    span); the summary prints it as `in <span>`.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):

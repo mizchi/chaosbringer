@@ -333,6 +333,15 @@ describe("buildReport's networkFindings", () => {
     });
   });
 
+  it("names the span a server-time entry's request started in", () => {
+    const reqs = oldShapeReqs();
+    reqs[3] = { ...reqs[3]!, serverTiming: [{ name: "db", durationMs: 40 }] };
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], reqs);
+    expect(report.networkFindings?.serverTime).toEqual([
+      { url: "http://x.test/api", span: "load", durationMs: 100, serverTiming: [{ name: "db", durationMs: 40 }] },
+    ]);
+  });
+
   it("is absent when nothing was found", () => {
     const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
     expect(report).not.toHaveProperty("networkFindings");
@@ -344,14 +353,14 @@ describe("logSummary's request findings", () => {
     const out = printed([], {
       networkFindings: {
         lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "High" },
-        connectionQueued: [{ url: "http://a.test/q", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 }],
-        serverTime: [{ url: "http://a.test/api", durationMs: 500, waitMs: 180, serverTiming: [{ name: "db", durationMs: 120, description: "query" }, { name: "render", durationMs: 30 }, { name: "edge" }] }],
+        connectionQueued: [{ url: "http://a.test/q", span: "load", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 }],
+        serverTime: [{ url: "http://a.test/api", span: "click submit", durationMs: 500, waitMs: 180, serverTiming: [{ name: "db", durationMs: 120, description: "query" }, { name: "render", durationMs: 30 }, { name: "edge" }] }],
       },
     });
     expect(out).toContain("  request findings");
     expect(out).toContain("    lcp image requested at Low priority (raised to High)  /hero.jpg");
-    expect(out).toContain("    queued 300ms on http/1.1 behind 6 in-flight requests to http://a.test  /q");
-    expect(out).toContain("    server-timing /api 500ms total, wait 180ms  db=120ms (query), render=30ms, edge");
+    expect(out).toContain("    queued 300ms on http/1.1 behind 6 in-flight requests to http://a.test  /q  in load");
+    expect(out).toContain("    server-timing /api 500ms total, wait 180ms  db=120ms (query), render=30ms, edge  in click submit");
   });
 
   it("says lowered when the priority went down", () => {

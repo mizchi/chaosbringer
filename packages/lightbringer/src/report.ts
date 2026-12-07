@@ -158,7 +158,7 @@ export function buildReport(
   const last = docs[docs.length - 1];
   const vitals = toVitalSamples(last?.vitals ?? {});
   const lcpUrl = vitals.LCP?.attribution.url;
-  const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined, last?.timeOrigin);
+  const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined, last?.timeOrigin, spans);
 
   const { longTasks, loaf } = entries;
   const documentStarts = entries.documents.map((d) => d.timeOrigin);
@@ -524,6 +524,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
   // Why requests were late or slow (CDP per-request detail); see networkFindings.
   const nf = report.networkFindings;
   if (nf) {
+    const inSpan = (span: string | undefined) => (span != null ? p.dim(`  in ${span}`) : "");
     lines.push(`  ${p.bold("request findings")}`);
     const lp = nf.lcpLowPriority;
     if (lp) {
@@ -536,7 +537,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
     }
     for (const q of nf.connectionQueued ?? []) {
       lines.push(
-        `    ${p.yellow(`queued ${q.queueMs}ms on ${q.protocol} behind ${q.inFlight} in-flight requests to ${q.origin}`)}  ${p.dim(shortenUrl(q.url))}`,
+        `    ${p.yellow(`queued ${q.queueMs}ms on ${q.protocol} behind ${q.inFlight} in-flight requests to ${q.origin}`)}  ${p.dim(shortenUrl(q.url))}${inSpan(q.span)}`,
       );
     }
     for (const s of nf.serverTime ?? []) {
@@ -544,7 +545,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         .map((e) => `${e.name}${e.durationMs != null ? `=${round(e.durationMs)}ms` : ""}${e.description ? ` (${e.description})` : ""}`)
         .join(", ");
       const wait = s.waitMs != null ? `, wait ${s.waitMs}ms` : "";
-      lines.push(`    ${p.dim(`server-timing ${shortenUrl(s.url)} ${s.durationMs != null ? `${s.durationMs}ms total` : "unfinished"}${wait}`)}  ${parts}`);
+      lines.push(`    ${p.dim(`server-timing ${shortenUrl(s.url)} ${s.durationMs != null ? `${s.durationMs}ms total` : "unfinished"}${wait}`)}  ${parts}${inSpan(s.span)}`);
     }
   }
 
