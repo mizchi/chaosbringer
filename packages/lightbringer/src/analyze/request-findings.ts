@@ -94,6 +94,8 @@ function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined, documentStar
   const want = lcpUrl.split("#")[0];
   // the LCP url is the LAST document's; its load is that document's FIRST request
   // for it. A later request for the same url (a memory-cache re-mount, a fetch) is not.
+  // The cut is the navigation start, not the commit: the outgoing page's request for
+  // the same url in between would be taken (loaderId arrives with the navigation breakdown).
   const r = reqs.find((q) => q.startEpochMs >= documentStart && (q.url === want || q.firstUrl === want));
   if (!r?.initialPriority || !isBelowHigh(r.initialPriority)) return undefined;
   return {

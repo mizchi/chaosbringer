@@ -136,7 +136,11 @@ Per **span** (one `perf.measure(name, action)` region):
     request for it, so a later re-request does not count), was requested below High
     priority; still reported when Chromium raised it later. `fromCache: true`
     marks an image served from cache this run: the low priority cost nothing
-    here, but still applies to a cold load.
+    here, but still applies to a cold load. The last document is cut at its
+    navigation start (`timeOrigin`), not its commit: a request the outgoing
+    page makes for the same URL between the two is taken as the LCP load.
+    Matching by the document's `loaderId` would close this window; that
+    arrives with the navigation breakdown.
   - `connectionQueued` — a request on an HTTP/1.x origin queued more than
     50 ms while, at some instant during the queue, at least 6 other requests to
     that origin held a connection at once (6 is Chromium's per-host connection
