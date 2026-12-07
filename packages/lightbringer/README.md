@@ -134,10 +134,10 @@ Per **span** (one `perf.measure(name, action)` region):
     `invokerType`, `intersectingMs` (in-window time), `forcedLayoutMs` (its
     forced style + layout in the window), `pauseMs` and `subpart`
     (`input-delay` / `processing-duration` / `presentation-delay`). `subpart` is
-    measured against the processing span of every event presented in the same
-    frame (web-vitals' render-time grouping), not against the worst entry's
-    input / proc / present shown on the `inp` line, so the two can disagree
-    (e.g. `proc ~0` with a culprit `in processing-duration`). A script
+    measured against the widened processing bounds (first join detail below),
+    not against the worst entry's input / proc / present shown on the `inp`
+    line, so the two can disagree (e.g. `proc ~0` with a culprit
+    `in processing-duration`). A script
     outside its frame's 5 longest is counted and listed without the four names.
   - `interaction.breakdown`: `scriptMs` / `styleAndLayoutMs` / `paintMs` /
     `unattributedMs`, split as web-vitals 6.2.3 splits INP. Forced layout is
