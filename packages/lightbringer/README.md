@@ -144,11 +144,13 @@ Per **span** (one `perf.measure(name, action)` region):
   - LoAF only reports frames over 50 ms and scripts over 5 ms, so a short
     interaction may have no `scripts` or `breakdown`.
 
-  The page-level `vitals.INP.attribution` keeps
-  `totalScriptDuration`, `totalStyleAndLayoutDuration`, `totalPaintDuration`,
-  `totalUnattributedDuration` and `longestScriptSource` / `Function` /
-  `Invoker` / `InvokerType` / `Duration` / `IntersectingDuration` / `Subpart`,
-  and `vitals.LCP.attribution.target` names the LCP element.
+  The page-level `vitals.INP.attribution` keeps:
+  - `totalScriptDuration`, `totalStyleAndLayoutDuration`, `totalPaintDuration`,
+    `totalUnattributedDuration`;
+  - `longestScriptSource` / `Function` / `Invoker` / `InvokerType` /
+    `Duration` / `IntersectingDuration` / `Subpart`.
+
+  `vitals.LCP.attribution.target` names the LCP element.
 - **frames** (animation smoothness) — a rAF probe records frame cadence, so each
   span reports effective fps, dropped frames (gaps ≥ one 60 Hz frame), and the
   worst hitch (`longestFrameMs`). The render metrics say how much paint/GPU work;
