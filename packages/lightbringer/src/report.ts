@@ -158,7 +158,7 @@ export function buildReport(
   const last = docs[docs.length - 1];
   const vitals = toVitalSamples(last?.vitals ?? {});
   const lcpUrl = vitals.LCP?.attribution.url;
-  const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined);
+  const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined, last?.timeOrigin);
 
   const { longTasks, loaf } = entries;
   const documentStarts = entries.documents.map((d) => d.timeOrigin);

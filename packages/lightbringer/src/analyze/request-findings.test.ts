@@ -80,12 +80,21 @@ describe("finding (a): LCP image requested below High", () => {
     expect(f?.lcpLowPriority?.url).toBe(sprite);
   });
 
-  it("reads the latest request for the LCP url (the last document's)", () => {
+  it("reads the last document's first request for the LCP url, not a later re-request", () => {
     const reqs = [
-      req({ url: HERO, type: "Image", initialPriority: "High", priority: "High" }),
-      req({ url: HERO, type: "Image", initialPriority: "Low", priority: "Low" }),
+      req({ url: HERO, type: "Image", initialPriority: "High", startEpochMs: T0 - 1000 }), // an earlier document
+      req({ url: HERO, type: "Image", initialPriority: "Low", startEpochMs: T0 + 100 }), // the cold LCP load
+      req({ url: HERO, type: "Image", initialPriority: "High", startEpochMs: T0 + 5000, fromCache: true }), // a later re-mount
     ];
-    expect(buildNetworkFindings(reqs, HERO)?.lcpLowPriority?.initialPriority).toBe("Low");
+    expect(buildNetworkFindings(reqs, HERO, T0)?.lcpLowPriority).toEqual({ url: HERO, initialPriority: "Low", finalPriority: "Low" });
+  });
+
+  it("ignores an earlier document's request for the LCP url", () => {
+    const reqs = [
+      req({ url: HERO, type: "Image", initialPriority: "Low", startEpochMs: T0 - 1000 }),
+      req({ url: HERO, type: "Image", initialPriority: "High", startEpochMs: T0 + 100 }),
+    ];
+    expect(buildNetworkFindings(reqs, HERO, T0)).toBeUndefined();
   });
 });
 

@@ -55,9 +55,16 @@ export interface NetworkFindings {
   serverTime?: ServerTimeSplit[];
 }
 
-/** The run's findings; undefined when there are none (the report then has no key). */
-export function buildNetworkFindings(reqs: NetReq[], lcpUrl: string | undefined): NetworkFindings | undefined {
-  const lcp = lowPriorityLcp(reqs, lcpUrl);
+/**
+ * The run's findings; undefined when there are none (the report then has no key).
+ * `documentStart` is the last document's time origin (epoch ms), where its LCP load can start.
+ */
+export function buildNetworkFindings(
+  reqs: NetReq[],
+  lcpUrl: string | undefined,
+  documentStart?: number,
+): NetworkFindings | undefined {
+  const lcp = lowPriorityLcp(reqs, lcpUrl, documentStart);
   const queued = connectionQueued(reqs);
   const server = serverTime(reqs);
   if (!lcp && queued.length === 0 && server.length === 0) return undefined;
@@ -68,12 +75,13 @@ export function buildNetworkFindings(reqs: NetReq[], lcpUrl: string | undefined)
   };
 }
 
-function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriorityLcp | undefined {
+function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined, documentStart = -Infinity): LowPriorityLcp | undefined {
   if (!lcpUrl) return undefined;
-  // the LCP url is the LAST document's; the latest request for it is that document's
   // CDP's request url carries no fragment (it is in urlFragment)
   const want = lcpUrl.split("#")[0];
-  const r = reqs.findLast((q) => q.url === want || q.firstUrl === want);
+  // the LCP url is the LAST document's; its load is that document's FIRST request
+  // for it. A later request for the same url (a memory-cache re-mount, a fetch) is not.
+  const r = reqs.find((q) => q.startEpochMs >= documentStart && (q.url === want || q.firstUrl === want));
   if (!r?.initialPriority || !isBelowHigh(r.initialPriority)) return undefined;
   return {
     url: r.url,

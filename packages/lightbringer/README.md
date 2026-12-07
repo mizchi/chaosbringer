@@ -122,12 +122,16 @@ Per **span** (one `perf.measure(name, action)` region):
     `Server-Timing` header; absent on a memory-, disk- or prefetch-cache hit,
     and on a service-worker response from Cache Storage or the HTTP cache (or
     of a source CDP did not name): those headers describe the original load.
-    A `desc` is cut at 200 characters.
+    A `desc` is cut at 200 characters. On a 304 revalidation Chromium merges
+    the 304's headers into the cached response; if the 304 sends no
+    `Server-Timing`, the cached response's entries are reported against this
+    run's wait.
 - **request findings** — `report.networkFindings` names why requests were late
   or slow; the summary prints them under `request findings`. Report-only, like
   the request detail.
   - `lcpLowPriority` — the LCP image, matched by the LCP attribution `url`
-    against the request's first- or last-hop URL, was requested below High
+    against the request's first- or last-hop URL (the last document's first
+    request for it, so a later re-request does not count), was requested below High
     priority; still reported when Chromium raised it later. `fromCache: true`
     marks an image served from cache this run: the low priority cost nothing
     here, but still applies to a cold load.
