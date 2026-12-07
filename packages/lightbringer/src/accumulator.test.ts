@@ -189,6 +189,27 @@ describe("PerfAccumulator", () => {
     const acc = accumulateSnapshot({ vitals: {}, longTasks: [], loaf: [], measures: [] }, 1_000_000);
     expect(acc.layoutShiftSupported).toBe(false);
   });
+  it("shifts a LoAF's render / style-and-layout start and every script timing to epoch ms", () => {
+    const acc = new PerfAccumulator();
+    acc.add(
+      payload({
+        loaf: [
+          {
+            start: 11, duration: 130, blocking: 70, renderStart: 120, styleAndLayoutStart: 125,
+            scriptTimings: [
+              { startTime: 12, executionStart: 13, duration: 90, pauseDuration: 4, forcedStyleAndLayoutDuration: 20, kept: 0 },
+              { startTime: 105, executionStart: 0, duration: 6, pauseDuration: 0, forcedStyleAndLayoutDuration: 0 },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(acc.loaf[0]).toMatchObject({ epochStart: 1_000_011, epochRenderStart: 1_000_120, epochStyleAndLayoutStart: 1_000_125 });
+    expect(acc.loaf[0].scriptTimings).toEqual([
+      { epochStart: 1_000_012, epochExecutionStart: 1_000_013, duration: 90, pauseDuration: 4, forcedStyleAndLayoutDuration: 20, kept: 0 },
+      { epochStart: 1_000_105, duration: 6, pauseDuration: 0, forcedStyleAndLayoutDuration: 0 },
+    ]);
+  });
 });
 
 describe("buildReport from accumulated entries", () => {

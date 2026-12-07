@@ -5,6 +5,7 @@
 // matched purely by epoch window. Web-vitals are kept per document.
 // ---------------------------------------------------------------------------
 import type { BrowserMetric, DrainPayload, LoafScript, PerfStore } from "./browser";
+import type { EpochLoafScriptTiming } from "./analyze/interaction";
 import type { EpochEvent } from "./analyze/vitals";
 import type { EpochLayoutShift } from "./analyze/layout-shift";
 
@@ -20,6 +21,12 @@ export interface EpochLoaf {
   scripts?: LoafScript[];
   /** LoafEntry.forcedLayout: forced style/layout over all the frame's scripts; absent when none */
   forcedLayout?: number;
+  /** LoafEntry.renderStart in epoch ms; absent when the browser did not report it */
+  epochRenderStart?: number;
+  /** LoafEntry.styleAndLayoutStart in epoch ms; absent when 0 / unreported */
+  epochStyleAndLayoutStart?: number;
+  /** every script's timings (uncapped, numbers only); absent when none */
+  scriptTimings?: EpochLoafScriptTiming[];
 }
 /** A User Timing measure with startTime already in epoch ms. */
 export interface EpochMeasure {
@@ -116,6 +123,20 @@ export class PerfAccumulator implements AccumulatedEntries {
         blocking: l.blocking,
         ...(l.scripts?.length ? { scripts: l.scripts } : {}),
         ...(l.forcedLayout !== undefined ? { forcedLayout: l.forcedLayout } : {}),
+        ...(l.renderStart !== undefined ? { epochRenderStart: to + l.renderStart } : {}),
+        ...(l.styleAndLayoutStart !== undefined ? { epochStyleAndLayoutStart: to + l.styleAndLayoutStart } : {}),
+        ...(l.scriptTimings?.length
+          ? {
+              scriptTimings: l.scriptTimings.map((s) => ({
+                epochStart: to + s.startTime,
+                ...(s.executionStart > 0 ? { epochExecutionStart: to + s.executionStart } : {}),
+                duration: s.duration,
+                pauseDuration: s.pauseDuration,
+                forcedStyleAndLayoutDuration: s.forcedStyleAndLayoutDuration,
+                ...(s.kept !== undefined ? { kept: s.kept } : {}),
+              })),
+            }
+          : {}),
       });
     for (const e of p.events ?? [])
       this.events.push({
