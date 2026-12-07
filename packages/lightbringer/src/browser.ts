@@ -251,6 +251,8 @@ export function browserCollector(opts?: CollectorOptions) {
   // LoAF scripts kept per frame, and the longest string kept per field.
   const LOAF_SCRIPTS_MAX = 5;
   const LOAF_STR_MAX = 300;
+  const str = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const bound = (a: unknown[], max: number) => {
     if (a.length > max) a.splice(0, a.length - max);
   };
@@ -332,8 +334,6 @@ export function browserCollector(opts?: CollectorOptions) {
     bound(store.longTasks, BUFFER_MAX);
   };
   const drainLoaf = (entries: PerformanceEntryList) => {
-    const str = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
     for (const e of entries) {
       const loaf = e as PerformanceEntry & {
         blockingDuration?: number;
@@ -558,15 +558,13 @@ export function browserCollector(opts?: CollectorOptions) {
         if (ls && typeof ls === "object") {
           const l = ls as { entry?: Record<string, unknown>; subpart?: unknown; intersectingDuration?: unknown };
           const se = l.entry && typeof l.entry === "object" ? l.entry : {};
-          const s = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
-          const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-          attribution.longestScriptSource = s(se.sourceURL);
-          attribution.longestScriptFunction = s(se.sourceFunctionName);
-          attribution.longestScriptInvoker = s(se.invoker);
-          attribution.longestScriptInvokerType = s(se.invokerType);
-          attribution.longestScriptDuration = n(se.duration);
-          attribution.longestScriptIntersectingDuration = n(l.intersectingDuration);
-          attribution.longestScriptSubpart = s(l.subpart);
+          attribution.longestScriptSource = str(se.sourceURL);
+          attribution.longestScriptFunction = str(se.sourceFunctionName);
+          attribution.longestScriptInvoker = str(se.invoker);
+          attribution.longestScriptInvokerType = str(se.invokerType);
+          attribution.longestScriptDuration = num(se.duration);
+          attribution.longestScriptIntersectingDuration = num(l.intersectingDuration);
+          attribution.longestScriptSubpart = str(l.subpart);
         }
       }
       out[name] = { name: m.name, value: m.value, rating: m.rating, attribution };

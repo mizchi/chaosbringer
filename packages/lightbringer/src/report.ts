@@ -266,11 +266,12 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
     | undefined;
   if (lcpAttr && (lcpAttr.timeToFirstByte != null || lcpAttr.elementRenderDelay != null)) {
     const r = (n?: number) => round(n ?? 0);
+    const lcpTarget = lcpAttr.target ?? lcpAttr.element;
     lines.push(
       p.dim(
         `    lcp ttfb=${r(lcpAttr.timeToFirstByte)} / load-delay=${r(lcpAttr.resourceLoadDelay)}` +
           ` / load=${r(lcpAttr.resourceLoadDuration)} / render-delay=${r(lcpAttr.elementRenderDelay)}ms`,
-      ) + ((lcpAttr.target ?? lcpAttr.element) ? `  ${p.dim(`<${String(lcpAttr.target ?? lcpAttr.element).slice(0, 40)}>`)}` : ""),
+      ) + (lcpTarget ? `  ${p.dim(`<${String(lcpTarget).slice(0, 40)}>`)}` : ""),
     );
   }
   if (report.renderBlocking) {
@@ -362,10 +363,11 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       // What made it slow (LoAF join): the longest in-window script, then the split.
       const culprit = it.scripts?.[0];
       if (culprit) {
-        const where =
-          culprit.source === undefined
-            ? "(outside its frame's 5 longest scripts)"
-            : (culprit.source ? shortenUrl(culprit.source) : "(no url)") + (culprit.function ? `:${culprit.function}` : "");
+        let where = "(outside its frame's 5 longest scripts)";
+        if (culprit.source !== undefined) {
+          where = culprit.source ? shortenUrl(culprit.source) : "(no url)";
+          if (culprit.function) where += `:${culprit.function}`;
+        }
         const extra = [
           culprit.forcedLayoutMs > 0 ? `layout ${culprit.forcedLayoutMs}ms` : "",
           culprit.pauseMs > 0 ? `pause ${culprit.pauseMs}ms` : "",

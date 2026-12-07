@@ -21,7 +21,6 @@ export interface EpochLoafScriptTiming {
   kept?: number;
 }
 
-
 /** One interaction on the epoch clock (from its worst Event Timing entry). */
 export interface InteractionTiming {
   epochStart: number;
@@ -134,10 +133,9 @@ export function attributeInteraction(
   const unattributedMs = nextPaint - start - scriptMs - styleAndLayoutMs - paintMs;
 
   const scripts = attributed
-    .map((s, i) => ({ s, i }))
-    .sort((a, b) => b.s.intersectingMs - a.s.intersectingMs || a.i - b.i)
+    .sort((a, b) => b.intersectingMs - a.intersectingMs)
     .slice(0, INTERACTION_SCRIPTS_MAX)
-    .map(({ s }) => ({
+    .map((s) => ({
       ...s,
       intersectingMs: round(s.intersectingMs),
       forcedLayoutMs: round(s.forcedLayoutMs),

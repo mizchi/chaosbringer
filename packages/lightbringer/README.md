@@ -134,12 +134,16 @@ Per **span** (one `perf.measure(name, action)` region):
     `unattributedMs`, split as web-vitals 6.2.3 splits INP. Forced layout is
     counted in `styleAndLayoutMs`, not in `scriptMs`.
 
-  Details of the join: processing bounds are widened over the events presented
-  within 8 ms of the worst one (as web-vitals does); a frame with no render
-  phase adds no frame-level style + layout; paint is clamped at 0 and
-  `unattributedMs` is the remainder, so it can be negative. LoAF only reports
-  frames over 50 ms and scripts over 5 ms, so a short interaction may have no
-  `scripts` or `breakdown`. The page-level `vitals.INP.attribution` keeps
+  Details of the join:
+  - processing bounds are widened over the events presented within 8 ms of
+    the worst one (as web-vitals does);
+  - a frame with no render phase adds no frame-level style + layout;
+  - paint is clamped at 0 and `unattributedMs` is the remainder, so it can be
+    negative;
+  - LoAF only reports frames over 50 ms and scripts over 5 ms, so a short
+    interaction may have no `scripts` or `breakdown`.
+
+  The page-level `vitals.INP.attribution` keeps
   `totalScriptDuration`, `totalStyleAndLayoutDuration`, `totalPaintDuration`,
   `totalUnattributedDuration` and `longestScriptSource` / `Function` /
   `Invoker` / `InvokerType` / `Duration` / `IntersectingDuration` / `Subpart`,

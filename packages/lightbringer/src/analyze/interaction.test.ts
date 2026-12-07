@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LoafScript } from "../browser";
-import { attributeInteraction, type AttributableLoaf, type InteractionTiming } from "./interaction";
-import type { EpochLoafScriptTiming } from "./interaction";
+import { attributeInteraction, type AttributableLoaf, type EpochLoafScriptTiming, type InteractionTiming } from "./interaction";
 
 const it0: InteractionTiming = { epochStart: 1000, duration: 200, epochProcessingStart: 1030, epochProcessingEnd: 1150 };
 const named = (fn: string, duration: number): LoafScript => ({
