@@ -101,6 +101,8 @@ export type {
   SpanMemory,
   SpanInteraction,
   SpanFrames,
+  SpanLayoutShift,
+  SpanLayoutShiftSource,
   NetworkReport,
   VitalSample,
   Coverage,
@@ -137,6 +139,7 @@ export {
   DEFAULT_BUDGET_FLOORS,
   parseBudgetFloors,
   formatBudgetFloors,
+  MEDIAN_DIGITS,
 } from "./stats";
 export type {
   Stat,

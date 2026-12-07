@@ -117,6 +117,14 @@ Per **span** (one `perf.measure(name, action)` region):
   worst hitch (`longestFrameMs`). The render metrics say how much paint/GPU work;
   this says whether it rendered smoothly. `droppedFrames` / `longestFrameMs` are
   budgetable.
+- **layoutShift** (per-step layout shift) — the Layout Instability entries inside
+  each span: `score` (sum of shift values not caused by recent input), `count`,
+  `inputExcludedCount`, `maxValue`, and the top 5 shifted elements (`sources`:
+  `selector` as `tag#id.class`, `value` summed over the shifts it took part in,
+  `count`, `previousRect` before the first and `currentRect` after the last). Present on every span
+  when the browser supports `layout-shift` (zero when nothing moved). This is not
+  CLS: CLS is the page's worst session window; the score is a per-step sum.
+  `layoutShift` is budgetable (on `score`).
 - **render** — style recalc / layout count and time (from CDP
   `Performance.getMetrics` cumulative counters), JS execution time; and, with
   `PERF_TRACE=1`, Paint count/time and **GPU task time** (`gpuMs`) from the trace.
@@ -565,7 +573,7 @@ Span budget fields: `durationMs`, `scriptMs`, `blockingMs`, `encodedKB`,
 `requestCount`, `waves`, `busyMs`, `thirdPartyKB`, `thirdPartyRequestCount`,
 `layoutCount`, `recalcStyleMs`, `recalcStyleCount`, `nodes`, `jsHeapUsedMB`,
 `jsHeapDeltaMB`, `listenersDelta`, `interactionMs`, `droppedFrames`,
-`longestFrameMs`, `paintCount` / `paintMs` / `gpuMs` (PERF_TRACE only). The memory bounds
+`longestFrameMs`, `layoutShift`, `paintCount` / `paintMs` / `gpuMs` (PERF_TRACE only). The memory bounds
 (`jsHeapDeltaMB` especially) are only trustworthy under `PERF_MEM=1`; prefer the
 count-based `listenersDelta` for a GC-stable gate. For page-global web-vitals,
 declare a separate budget once per test:

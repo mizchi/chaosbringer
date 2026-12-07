@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 import type { BrowserMetric, DrainPayload, PerfStore } from "./browser";
 import type { EpochEvent } from "./analyze/vitals";
+import type { EpochLayoutShift } from "./analyze/layout-shift";
 
 export interface EpochLongTask {
   epochStart: number;
@@ -37,6 +38,10 @@ export interface AccumulatedEntries {
   events: EpochEvent[];
   frames: number[];
   measures: EpochMeasure[];
+  /** layout-shift entries in epoch ms (absent on hand-built entries) */
+  layoutShifts?: EpochLayoutShift[];
+  /** true once any document's collector reported "layout-shift" support */
+  layoutShiftSupported?: boolean;
   /** one entry per document, ordered by timeOrigin (navigation order) */
   documents: DocumentVitalsRaw[];
 }
@@ -56,6 +61,8 @@ export class PerfAccumulator implements AccumulatedEntries {
   readonly events: EpochEvent[] = [];
   frames: number[] = [];
   readonly measures: EpochMeasure[] = [];
+  readonly layoutShifts: EpochLayoutShift[] = [];
+  layoutShiftSupported = false;
   readonly documents: DocumentVitalsRaw[] = [];
   /** true once any document reported a non-native performance.now (see DrainPayload.clockPatched) */
   clockPatched = false;
@@ -94,6 +101,7 @@ export class PerfAccumulator implements AccumulatedEntries {
     // but rAF frames in it, it is not a document the test observed.
     if (p.url === "about:blank" && isEmptyPayload(p)) return;
     if (p.clockPatched) this.clockPatched = true;
+    if (p.layoutShiftSupported) this.layoutShiftSupported = true;
     const to = p.timeOrigin;
     for (const t of p.longTasks ?? [])
       this.longTasks.push({ epochStart: to + t.start, duration: t.duration });
@@ -107,6 +115,13 @@ export class PerfAccumulator implements AccumulatedEntries {
         start: e.start,
         processingStart: e.processingStart,
         processingEnd: e.processingEnd,
+      });
+    for (const s of p.layoutShifts ?? [])
+      this.layoutShifts.push({
+        epochStart: to + s.start,
+        value: s.value,
+        hadRecentInput: s.hadRecentInput,
+        sources: s.sources,
       });
     for (const m of p.measures ?? [])
       this.measures.push({
@@ -150,7 +165,8 @@ function isEmptyPayload(p: DrainPayload): boolean {
     !p.longTasks?.length &&
     !p.loaf?.length &&
     !p.measures?.length &&
-    !p.events?.length
+    !p.events?.length &&
+    !p.layoutShifts?.length
   );
 }
 

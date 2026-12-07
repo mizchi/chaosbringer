@@ -12,6 +12,7 @@ import {
   buildSpanCpu,
   type TraceEvent,
 } from "./analyze/render";
+import { buildSpanLayoutShift } from "./analyze/layout-shift";
 import { buildTrends } from "./analyze/memory";
 import type { CoverageReport } from "./analyze/coverage";
 import {
@@ -89,6 +90,9 @@ export function buildSpanReport(
     ...(navigations > 0 ? { navigations } : {}),
     interaction: buildSpanInteraction(s, entries.events),
     frames: buildSpanFrames(s, entries.frames),
+    ...(entries.layoutShiftSupported
+      ? { layoutShift: buildSpanLayoutShift(s, entries.layoutShifts ?? []) }
+      : {}),
     traceWindowUs: [s.traceStartUs, s.traceEndUs],
     budget: s.budget,
   };
@@ -346,6 +350,22 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         metric(
           "frames",
           `${f.fps}fps  ${p.yellow(`${f.droppedFrames} dropped`)}  longest=${p.yellow(`${f.longestFrameMs}ms`)}`,
+        ),
+      );
+    }
+
+    // only when the step actually moved the layout; thresholds are CLS's
+    // (0.1 / 0.25), applied to the step's sum.
+    if (s.layoutShift && s.layoutShift.count > 0) {
+      const ls = s.layoutShift;
+      const c = ls.score > 0.25 ? p.red : ls.score > 0.1 ? p.yellow : p.green;
+      const top = ls.sources.slice(0, 3).map((src) => src.selector ?? "(removed)").join(", ");
+      lines.push(
+        metric(
+          "cls",
+          `score=${c(String(ls.score))}  ${ls.count} shift${ls.count === 1 ? "" : "s"}  max=${ls.maxValue}` +
+            (top ? p.dim(`  [${top}]`) : "") +
+            (ls.inputExcludedCount > 0 ? p.dim(`  (${ls.inputExcludedCount} after input)`) : ""),
         ),
       );
     }

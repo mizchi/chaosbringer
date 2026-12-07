@@ -47,3 +47,12 @@ export type {
 
 export { pickAttribution, buildSpanInteraction, buildSpanFrames } from "./vitals";
 export type { VitalSample, SpanInteraction, SpanFrames, EpochEvent } from "./vitals";
+
+export { buildSpanLayoutShift, LAYOUT_SHIFT_SOURCES_MAX } from "./layout-shift";
+export type {
+  Rect,
+  LayoutShiftSource,
+  EpochLayoutShift,
+  SpanLayoutShift,
+  SpanLayoutShiftSource,
+} from "./layout-shift";

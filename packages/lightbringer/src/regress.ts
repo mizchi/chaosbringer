@@ -8,8 +8,12 @@
 // absolute increase of at least the metric's floor, so a 1ms → 2ms swing is
 // not reported as "+100%". A would-be regression whose median is noisy on
 // either side is downgraded to a warning: the comparison cannot be trusted.
-import { round } from "./analyze/util";
+import { SHIFT_DIGITS } from "./analyze/layout-shift";
+import { roundTo } from "./analyze/util";
 import type { MedianReport, MedianSpan, Stat } from "./stats";
+
+/** Float slack when comparing a median delta with its floor. */
+const FLOOR_EPSILON = 1e-9;
 
 /** Default relative threshold: a metric must get 15% worse to count. */
 export const DEFAULT_REGRESS_THRESHOLD = 0.15;
@@ -21,6 +25,8 @@ export interface RegressSpanMetric {
   get: (s: MedianSpan) => Stat | undefined;
   /** minimum absolute change that counts, in the metric's own unit */
   floor: number;
+  /** decimals the report prints base / cur with (default 1) */
+  digits?: number;
 }
 
 /** The span metrics compared, in print order, with their absolute floors. */
@@ -46,6 +52,8 @@ export const REGRESS_SPAN_METRICS: readonly RegressSpanMetric[] = [
   // keeps gating as it always has.
   { key: "droppedFrames", label: "frames.droppedFrames", get: (s) => s.frames?.droppedFrames, floor: 2 },
   { key: "longestFrameMs", label: "frames.longestFrameMs", get: (s) => s.frames?.longestFrameMs, floor: 16 },
+  // Same floor as the CLS vital: a 0.01 move is the smallest one CLS reports.
+  { key: "layoutShift", label: "layoutShift.score", get: (s) => s.layoutShift?.score, floor: 0.01, digits: SHIFT_DIGITS },
 ];
 
 /** The web-vitals compared, in print order, with their absolute floors. */
@@ -99,8 +107,11 @@ export function classifyChange(
   const delta = cur - base;
   const p = relativeChange(base, cur);
   const noisy = baseStat.noisy || curStat.noisy;
-  const worse = p > threshold && delta >= floor;
-  const better = p < -threshold && -delta >= floor;
+  // Medians are rounded decimals, so a move of exactly the floor can subtract
+  // to just under it (0.03 - 0.02 = 0.00999…): compare with a tolerance.
+  const atLeastFloor = (d: number) => d >= floor - FLOOR_EPSILON;
+  const worse = p > threshold && atLeastFloor(delta);
+  const better = p < -threshold && atLeastFloor(-delta);
   if (worse) return { kind: noisy ? "noisy" : "regression", base, cur, p, delta };
   if (better) return { kind: "improvement", base, cur, p, delta };
   return { kind: "ok", base, cur, p, delta };
@@ -129,6 +140,8 @@ export type RegressLine =
       metric: string;
       label: string;
       change: Change;
+      /** decimals base / cur print with (default 1) */
+      digits?: number;
     };
 
 export interface SlugRegress {
@@ -144,6 +157,8 @@ export interface RegressFinding {
   subject: string;
   vital: boolean;
   change: Change;
+  /** decimals base / cur print with (default 1) */
+  digits?: number;
 }
 
 export interface RegressResult {
@@ -178,8 +193,8 @@ export function regress(
     warnings: [],
     improvements: 0,
   };
-  const record = (slug: string, subject: string, vital: boolean, change: Change) => {
-    const f = { slug, subject, vital, change };
+  const record = (slug: string, subject: string, vital: boolean, change: Change, digits?: number) => {
+    const f: RegressFinding = { slug, subject, vital, change, ...(digits !== undefined ? { digits } : {}) };
     if (change.kind === "regression") result.regressions.push(f);
     else if (change.kind === "noisy") result.warnings.push(f);
     else result.improvements++;
@@ -201,8 +216,9 @@ export function regress(
       for (const m of REGRESS_SPAN_METRICS) {
         const c = classifyChange(m.get(baseSpan), m.get(curSpan), floorOf(m.key, m.floor), threshold);
         if (!c || c.kind === "ok") continue;
-        lines.push({ type: "change", span: curSpan.name, metric: m.key, label: m.label, change: c });
-        record(slug, `${curSpan.name}.${m.label}`, false, c);
+        const digits = m.digits !== undefined ? { digits: m.digits } : {};
+        lines.push({ type: "change", span: curSpan.name, metric: m.key, label: m.label, change: c, ...digits });
+        record(slug, `${curSpan.name}.${m.label}`, false, c, m.digits);
       }
     }
     for (const m of REGRESS_VITAL_METRICS) {
@@ -226,7 +242,8 @@ const MARK: Record<ChangeKind, string> = { regression: "✗", noisy: "~", improv
 /** "<slug> / <subject> <base> → <cur> (<pct>)" */
 function findingText(f: RegressFinding): string {
   const c = f.change;
-  return `${f.slug} / ${f.subject} ${round(c.base)} → ${round(c.cur)} (${formatPct(c.p)})`;
+  const d = f.digits ?? 1;
+  return `${f.slug} / ${f.subject} ${roundTo(c.base, d)} → ${roundTo(c.cur, d)} (${formatPct(c.p)})`;
 }
 
 /**
@@ -252,7 +269,8 @@ export function formatRegress(
       if (l.type === "new-span") return `    span "${l.span}" is new (no baseline)`;
       const c = l.change;
       const head = l.span !== undefined ? `${l.span} / ${l.label}` : l.label;
-      return `    ${head}  ${round(c.base)} → ${round(c.cur)}  (${formatPct(c.p)})  ${MARK[c.kind]}`;
+      const d = l.digits ?? 1;
+      return `    ${head}  ${roundTo(c.base, d)} → ${roundTo(c.cur, d)}  (${formatPct(c.p)})  ${MARK[c.kind]}`;
     });
     if (lines.length) stdout.push(`\n  ${s.slug}\n${lines.join("\n")}`);
   }

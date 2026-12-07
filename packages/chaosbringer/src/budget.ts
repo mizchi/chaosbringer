@@ -4,7 +4,7 @@
  * after metrics are collected and appends the resulting PageErrors.
  */
 
-import { BUDGET_METRIC, type BudgetMetric, type PaintWaitResult } from "lightbringer/core";
+import { BUDGET_METRIC, MEDIAN_DIGITS, type BudgetMetric, type PaintWaitResult } from "lightbringer/core";
 import type { LoadMetricsRead } from "./page-metrics.js";
 import { perfRuleMatcher } from "./perf-key.js";
 import type {
@@ -159,8 +159,12 @@ export function checkPerfBudgets(
         // does not depend on this: fingerprintError folds the measured value
         // of every perf-budget message, so 23 vs 24 is one cluster. Rounding
         // must never print a value at or under the limit ("10 > budget 10"
-        // for 10.4), so it falls back to the exact value when it would.
-        let shown = measured >= 10 ? Math.round(measured) : Math.round(measured * 10) / 10;
+        // for 10.4), so it falls back to the exact value when it would. A metric
+        // too small for one decimal (layoutShift) prints at its MEDIAN_DIGITS.
+        const digits = MEDIAN_DIGITS[metric];
+        let shown: number;
+        if (digits !== undefined) shown = Number(measured.toFixed(digits));
+        else shown = measured >= 10 ? Math.round(measured) : Math.round(measured * 10) / 10;
         if (shown <= limit) shown = measured;
         errors.push(
           perfBudgetError(metric, `${span.key}: ${metric}=${shown} > budget ${limit} (rule "${rule.match}")`, url, now),
