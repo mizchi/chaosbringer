@@ -147,7 +147,7 @@ test("reports per-request timing, priority, protocol and Server-Timing, with fin
   const out = summaryOf(report);
   expect(out).toContain("request findings");
   expect(out).toMatch(/queued [\d.]+ms on http\/1\.1 behind \d+ in-flight requests to http:\/\/127\.0\.0\.1:\d+/);
-  expect(out).toMatch(/server \/api\/data [\d.]+ms.*db=120ms \(query\), render=30ms/);
+  expect(out).toMatch(/server-timing \/api\/data [\d.]+ms total.*db=120ms \(query\), render=30ms/);
   expect(out).toMatch(/lcp image requested at (VeryLow|Low|Medium) priority/);
 });
 

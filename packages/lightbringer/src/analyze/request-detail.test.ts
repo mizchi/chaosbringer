@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NetReq } from "./network";
-import { parseServerTiming, requestPhases } from "./request-detail";
+import { isBelowHigh, parseServerTiming, requestPhases } from "./request-detail";
 
 describe("parseServerTiming", () => {
   it("parses several entries, with and without dur / desc", () => {
@@ -54,6 +54,14 @@ describe("parseServerTiming", () => {
     ]);
   });
 
+  it("drops a dur that overflows to Infinity", () => {
+    expect(parseServerTiming({ "server-timing": "a;dur=1e999" })).toEqual([{ name: "a" }]);
+  });
+
+  it("strips C1 control characters from desc too", () => {
+    expect(parseServerTiming({ "server-timing": 'db;desc="a\u009b31mb"' })).toEqual([{ name: "db", description: "a31mb" }]);
+  });
+
   it("keeps at most 16 entries", () => {
     const header = Array.from({ length: 20 }, (_, i) => `m${i};dur=${i}`).join(", ");
     expect(parseServerTiming({ "server-timing": header })).toEqual(
@@ -73,5 +81,12 @@ describe("requestPhases", () => {
       timing: { requestTime: 100, sendStart: 1, sendEnd: 1.5, receiveHeadersStart: -1, receiveHeadersEnd: 31.5 },
     };
     expect(requestPhases(r)?.waitMs).toBe(30);
+  });
+});
+
+describe("isBelowHigh", () => {
+  it("is true for VeryLow / Low / Medium and false for High / VeryHigh / unknown / undefined", () => {
+    for (const p of ["VeryLow", "Low", "Medium"]) expect(isBelowHigh(p)).toBe(true);
+    for (const p of ["High", "VeryHigh", "Bogus", undefined]) expect(isBelowHigh(p)).toBe(false);
   });
 });

@@ -351,7 +351,12 @@ describe("logSummary's request findings", () => {
     expect(out).toContain("  request findings");
     expect(out).toContain("    lcp image requested at Low priority (raised to High)  /hero.jpg");
     expect(out).toContain("    queued 300ms on http/1.1 behind 6 in-flight requests to http://a.test  /q");
-    expect(out).toContain("    server /api 500ms (wait 180ms)  db=120ms (query), render=30ms, edge");
+    expect(out).toContain("    server-timing /api 500ms total, wait 180ms  db=120ms (query), render=30ms, edge");
+  });
+
+  it("says lowered when the priority went down", () => {
+    const out = printed([], { networkFindings: { lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "VeryLow" } } });
+    expect(out).toContain("lcp image requested at Low priority (lowered to VeryLow)  /hero.jpg");
   });
 
   it("does not say raised when the priority never changed", () => {

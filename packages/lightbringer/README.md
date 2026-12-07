@@ -117,7 +117,8 @@ Per **span** (one `perf.measure(name, action)` region):
     `final`, after any `resourceChangedPriority`.
   - `earlyHints: true` — a 103 arrived.
   - `serverTiming` — `name`, `durationMs`, `description` from the
-    `Server-Timing` header.
+    `Server-Timing` header; absent on a memory-, disk- or prefetch-cache hit
+    (the cached headers describe the original load).
 - **request findings** — `report.networkFindings` names why requests were late
   or slow; the summary prints them under `request findings`. Report-only, like
   the request detail.
@@ -974,7 +975,9 @@ Things that bite, learned from the accuracy probe:
   connection pools per origin for credentialed and uncredentialed requests and
   per network isolation key (e.g. a cross-site iframe), while the finding counts
   every request to the origin, so it can over-count the requests competing for
-  one pool.
+  one pool. `inFlight` counts each other request from its start, including
+  time it spent queued itself, so with 8 requests started together the 7th
+  reports 7 in flight against 6 sockets.
 - **First/third-party split is by registrable domain** (eTLD+1) using a compact
   built-in suffix set, not the full Public Suffix List. It's correct for common
   hosts (subdomains of your site count as first-party; `*.co.uk` etc. handled),

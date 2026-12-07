@@ -118,8 +118,14 @@ export class NetworkRecorder {
           p.response.timing.requestTime >= r.startMono - 0.001
         )
           r.timing = p.response.timing;
-        const serverTiming = parseServerTiming(p.response?.headers);
-        if (serverTiming.length > 0) r.serverTiming = serverTiming;
+        // A cached response replays the original load's headers: its
+        // Server-Timing describes a server run this request did not cause.
+        const cachedHeaders =
+          this.servedFromMemory.has(r) || p.response?.fromDiskCache || p.response?.fromPrefetchCache;
+        if (!cachedHeaders) {
+          const serverTiming = parseServerTiming(p.response?.headers);
+          if (serverTiming.length > 0) r.serverTiming = serverTiming;
+        }
         return;
       }
       // memory-cache hits don't carry a response body; they fire this instead

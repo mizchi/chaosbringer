@@ -28,7 +28,7 @@ export type {
   NetReq,
   CdpInitiator,
 } from "./network";
-export { parseServerTiming, requestPhases, queuedInterval, isBelowHigh, requestDetail } from "./request-detail";
+export { parseServerTiming, requestPhases, queuedInterval, isBelowHigh, priorityRank, requestDetail } from "./request-detail";
 export type {
   CdpResourceTiming,
   RequestPhases,

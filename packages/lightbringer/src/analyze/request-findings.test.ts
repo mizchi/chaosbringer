@@ -128,6 +128,13 @@ describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () =
     );
     expect(buildNetworkFindings([...opaque, queued("about:blank#q", 200)], undefined)).toBeUndefined();
   });
+
+  it("does not count same-origin blob: loads as in flight (they take no socket)", () => {
+    const blobs = Array.from({ length: 6 }, (_, i) =>
+      req({ url: `blob:http://a.test/${i}`, startEpochMs: T0, endEpochMs: T0 + 400 }),
+    );
+    expect(buildNetworkFindings([...blobs, queued("http://a.test/q", 300)], undefined)).toBeUndefined();
+  });
 });
 
 describe("finding (c): slowest requests' server time split by Server-Timing", () => {

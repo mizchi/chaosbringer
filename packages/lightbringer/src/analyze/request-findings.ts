@@ -71,11 +71,11 @@ function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriority
 
 const isHttp1 = (protocol: string | undefined) => protocol != null && /^http\/1(\.[01])?$/i.test(protocol);
 
-/** The URL's origin; undefined when unparsable or opaque ("null"). */
+/** The origin of an http(s) URL — only those take a pooled connection; undefined otherwise (blob:, data:, unparsable). */
 function originOf(url: string): string | undefined {
   try {
-    const o = new URL(url).origin;
-    return o === "null" ? undefined : o;
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : undefined;
   } catch {
     return undefined;
   }

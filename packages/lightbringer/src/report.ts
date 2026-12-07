@@ -7,6 +7,7 @@ import {
   buildSpanNetwork,
   type NetReq,
 } from "./analyze/network";
+import { priorityRank } from "./analyze/request-detail";
 import {
   buildTraceRender,
   buildSpanCpu,
@@ -526,8 +527,11 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
     lines.push(`  ${p.bold("request findings")}`);
     const lp = nf.lcpLowPriority;
     if (lp) {
-      const raised = lp.finalPriority !== lp.initialPriority ? ` (raised to ${lp.finalPriority})` : "";
-      lines.push(`    ${p.yellow(`lcp image requested at ${lp.initialPriority} priority${raised}`)}  ${p.dim(shortenUrl(lp.url))}`);
+      const from = priorityRank(lp.initialPriority);
+      const to = priorityRank(lp.finalPriority);
+      const verb = from != null && to != null && to < from ? "lowered" : "raised";
+      const changed = lp.finalPriority !== lp.initialPriority ? ` (${verb} to ${lp.finalPriority})` : "";
+      lines.push(`    ${p.yellow(`lcp image requested at ${lp.initialPriority} priority${changed}`)}  ${p.dim(shortenUrl(lp.url))}`);
     }
     for (const q of nf.connectionQueued ?? []) {
       lines.push(
@@ -538,8 +542,8 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       const parts = s.serverTiming
         .map((e) => `${e.name}${e.durationMs != null ? `=${round(e.durationMs)}ms` : ""}${e.description ? ` (${e.description})` : ""}`)
         .join(", ");
-      const wait = s.waitMs != null ? ` (wait ${s.waitMs}ms)` : "";
-      lines.push(`    ${p.dim(`server ${shortenUrl(s.url)} ${s.durationMs}ms${wait}`)}  ${parts}`);
+      const wait = s.waitMs != null ? `, wait ${s.waitMs}ms` : "";
+      lines.push(`    ${p.dim(`server-timing ${shortenUrl(s.url)} ${s.durationMs}ms total${wait}`)}  ${parts}`);
     }
   }
 

@@ -201,16 +201,23 @@ describe("NetworkRecorder: per-request detail", () => {
   it("omits the network phases of a cache hit, and all timing for a memory-cache hit", () => {
     const r = new NetworkRecorder();
     r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));
-    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", { fromDiskCache: true, timing: timing() }));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", { fromDiskCache: true, timing: timing(), headers: { "server-timing": "db;dur=12" } }));
     r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 0));
     r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("2", "http://a.test/m.png", 0, "Image"));
     r.handle(PAGE_SCOPE, "Network.requestServedFromCache", { requestId: "2" });
     // Chromium follows a memory-cache hit with responseReceived carrying the
     // ORIGINAL load's timing (requestTime before this request started).
-    r.handle(PAGE_SCOPE, "Network.responseReceived", received("2", { timing: timing({ requestTime: 99.0 }) }));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("2", { timing: timing({ requestTime: 99.0 }), headers: { "server-timing": "db;dur=12" } }));
     r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("2", 5, 0));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("3", "http://a.test/p.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("3", { fromPrefetchCache: true, timing: timing(), headers: { "server-timing": "db;dur=12" } }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("3", 5, 0));
     expect(detailOf(r).timing).toEqual({ queueMs: 10.5, downloadMs: 19.4 });
     expect(detailOf(r, "http://a.test/m.png")).not.toHaveProperty("timing");
+    // the cached headers describe the original load's server run
+    expect(detailOf(r)).not.toHaveProperty("serverTiming");
+    expect(detailOf(r, "http://a.test/m.png")).not.toHaveProperty("serverTiming");
+    expect(detailOf(r, "http://a.test/p.png")).not.toHaveProperty("serverTiming");
   });
 
   it("keeps a changed priority, the Early Hints flag and Server-Timing", () => {

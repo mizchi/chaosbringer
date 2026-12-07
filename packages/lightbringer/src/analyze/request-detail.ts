@@ -42,7 +42,7 @@ export function parseServerTiming(headers: Record<string, unknown> | undefined):
 
 const DECIMAL = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\x00-\x1f\x7f]/g;
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/g;
 
 function parseEntry(item: string): ServerTimingEntry | undefined {
   const [rawName = "", ...params] = item.split(";");
@@ -57,7 +57,10 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
     if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
     if (key === "dur" && e.durationMs === undefined) {
       // a decimal number, as the spec's floating-point parse reads it (no hex)
-      if (DECIMAL.test(val)) e.durationMs = Number(val);
+      if (DECIMAL.test(val)) {
+        const n = Number(val);
+        if (Number.isFinite(n)) e.durationMs = n;
+      }
     } else if (key === "desc" && e.description === undefined) {
       // server-controlled text the summary prints: no control characters
       e.description = val.replace(CONTROL_CHARS, "");
@@ -164,9 +167,14 @@ export function requestPhases(r: NetReq): RequestPhases | undefined {
 
 const PRIORITY_RANK: Readonly<Record<string, number>> = { VeryLow: 0, Low: 1, Medium: 2, High: 3, VeryHigh: 4 };
 
+/** The order of a known CDP ResourcePriority (VeryLow = 0 … VeryHigh = 4); undefined otherwise. */
+export function priorityRank(priority: string | undefined): number | undefined {
+  return priority == null ? undefined : PRIORITY_RANK[priority];
+}
+
 /** true for a known CDP ResourcePriority below High (VeryLow / Low / Medium). */
 export function isBelowHigh(priority: string | undefined): boolean {
-  const rank = priority == null ? undefined : PRIORITY_RANK[priority];
+  const rank = priorityRank(priority);
   return rank != null && rank < PRIORITY_RANK.High!;
 }
 
