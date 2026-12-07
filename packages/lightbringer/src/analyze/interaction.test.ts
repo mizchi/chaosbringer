@@ -77,6 +77,13 @@ describe("attributeInteraction", () => {
     ]);
   });
 
+  it("equal in-window time: the earlier frame's script is the culprit, as web-vitals' strict > picks it", () => {
+    const A: AttributableLoaf = { epochStart: 1000, duration: 80, epochStyleAndLayoutStart: 1070, scripts: [named("first", 30)], scriptTimings: [t(1010, 30, 0, 0)] };
+    const B: AttributableLoaf = { epochStart: 1090, duration: 60, epochStyleAndLayoutStart: 1140, scripts: [named("second", 30)], scriptTimings: [t(1100, 30, 0, 0)] };
+    const a = attributeInteraction(it0, [B, A])!; // unsorted input
+    expect(a.scripts!.map((s) => s.function)).toEqual(["first", "second"]);
+  });
+
   it("scripts outside the interaction's window are not attributed to it", () => {
     const a = attributeInteraction(it0, [L0, L1, L2])!;
     const fns = a.scripts!.map((s) => s.function);
