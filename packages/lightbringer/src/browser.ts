@@ -63,6 +63,20 @@ export interface EventEntry {
   processingEnd: number;
 }
 
+/** A layout-shift entry (Layout Instability API) with its sources' rects. */
+export interface LayoutShiftEntry {
+  start: number;
+  value: number;
+  /** true when the shift followed input within 500 ms (excluded from CLS) */
+  hadRecentInput: boolean;
+  /** up to 5 shifted nodes (the browser's pick): selector + [x, y, w, h] rects */
+  sources: Array<{
+    selector: string | null;
+    prev: [number, number, number, number];
+    cur: [number, number, number, number];
+  }>;
+}
+
 /**
  * What one drain() returns: everything buffered since the previous drain, in
  * this document's performance.now() time, plus the document's identity. Entries
@@ -78,6 +92,9 @@ export interface DrainPayload {
   measures: MeasureEntry[];
   events: EventEntry[];
   frames: number[];
+  layoutShifts?: LayoutShiftEntry[];
+  /** PerformanceObserver.supportedEntryTypes includes "layout-shift" */
+  layoutShiftSupported?: boolean;
   /**
    * true when performance.now was already replaced by page JS (not native) when
    * the collector was installed — e.g. a clock-skew init script ran first — so
@@ -129,6 +146,11 @@ export interface PerfStore {
   measures: MeasureEntry[];
   /** Event Timing entries for real interactions (interactionId > 0) */
   events: EventEntry[];
+  /**
+   * Layout Instability entries since the previous drain(), bounded to the
+   * latest 10000 like `loaf`. Absent on collectors older than this field.
+   */
+  layoutShifts?: LayoutShiftEntry[];
   /** requestAnimationFrame timestamps (DOMHighResTimeStamp) — frame cadence */
   frames: number[];
   /** drain pending PerformanceObserver records into the store (see flush below) */
@@ -213,6 +235,7 @@ export function browserCollector(opts?: CollectorOptions) {
   };
   let detached = false;
   const longTaskLog: LongTaskEntry[] = [];
+  const layoutShifts: LayoutShiftEntry[] = [];
   const store: PerfStore = {
     __lb: true,
     vitals: {},
@@ -222,6 +245,7 @@ export function browserCollector(opts?: CollectorOptions) {
     loaf: [],
     measures: [],
     events: [],
+    layoutShifts,
     frames: [],
   };
   w.__perf = store;
@@ -362,6 +386,60 @@ export function browserCollector(opts?: CollectorOptions) {
     bound(store.events, BUFFER_MAX);
   };
 
+  // Layout Instability: one entry per shifting frame, with up to 5 source
+  // nodes. The selector is computed here because nodes cannot cross to node.
+  type RectLike = { x: number; y: number; width: number; height: number };
+  type NodeLike = {
+    nodeType?: number;
+    localName?: string;
+    id?: string;
+    classList?: ArrayLike<string>;
+    parentElement?: NodeLike | null;
+  };
+  type LayoutShiftLike = PerformanceEntry & {
+    value: number;
+    hadRecentInput: boolean;
+    sources?: ReadonlyArray<{
+      node: NodeLike | null;
+      previousRect: RectLike;
+      currentRect: RectLike;
+    }>;
+  };
+  const toRect = (r: RectLike): [number, number, number, number] => [r.x, r.y, r.width, r.height];
+  const selectorOf = (n: NodeLike | null | undefined): string | null => {
+    const el = n && n.nodeType !== 1 ? n.parentElement : n;
+    if (!el || !el.localName) return null;
+    let s = el.localName;
+    if (el.id) s += `#${el.id}`;
+    const cls = el.classList ? Array.prototype.slice.call(el.classList, 0, 2) : [];
+    if (cls.length) s += `.${cls.join(".")}`;
+    return s.slice(0, 80);
+  };
+  const drainLayoutShift = (entries: PerformanceEntryList) => {
+    for (const e of entries) {
+      const ls = e as LayoutShiftLike;
+      layoutShifts.push({
+        start: ls.startTime,
+        value: ls.value,
+        hadRecentInput: !!ls.hadRecentInput,
+        sources: (ls.sources ?? []).map((src) => ({
+          selector: selectorOf(src.node),
+          prev: toRect(src.previousRect),
+          cur: toRect(src.currentRect),
+        })),
+      });
+    }
+    bound(layoutShifts, BUFFER_MAX);
+  };
+  let layoutShiftSupported = false;
+  try {
+    const types = (PerformanceObserver as unknown as { supportedEntryTypes?: readonly string[] })
+      .supportedEntryTypes;
+    layoutShiftSupported = Array.isArray(types) && types.includes("layout-shift");
+  } catch {
+    /* PerformanceObserver missing */
+  }
+
   // Set below, in the top-level document with the emit binding: push what an
   // observer just recorded to node right away rather than only at pagehide.
   let onRecorded: (() => void) | undefined;
@@ -393,6 +471,12 @@ export function browserCollector(opts?: CollectorOptions) {
     buffered: true,
     durationThreshold: 16,
   } as PerformanceObserverInit);
+  // Goes through observe() so it also triggers onRecorded (an emit). Trade-off:
+  // Chromium 153 drops binding calls from an unloading document, so shifts
+  // right before a navigation would be lost if they waited for pagehide.
+  // Shift callbacks are batched per frame, and a drain payload with nothing
+  // else buffered is small: an accepted cost on continuously shifting pages.
+  observe(drainLayoutShift, { type: "layout-shift", buffered: true });
 
   store.flush = () => {
     for (const obs of observers) {
@@ -403,6 +487,7 @@ export function browserCollector(opts?: CollectorOptions) {
       else if (type === "long-animation-frame") drainLoaf(records);
       else if (type === "measure") drainMeasure(records);
       else if (type === "event" || type === "first-input") drainEvent(records);
+      else if (type === "layout-shift") drainLayoutShift(records);
     }
   };
 
@@ -437,6 +522,8 @@ export function browserCollector(opts?: CollectorOptions) {
       loaf: store.loaf.splice(0),
       measures: store.measures.splice(0),
       events: store.events.splice(0),
+      layoutShifts: layoutShifts.splice(0),
+      layoutShiftSupported,
       frames: store.frames.splice(0),
       clockPatched,
     };
@@ -475,8 +562,8 @@ export function browserCollector(opts?: CollectorOptions) {
   };
   // Chromium 153 (Playwright 1.63) does not deliver the binding call an
   // unloading document makes: a long task followed by a navigation reached
-  // node as nothing. So a long task, an animation frame, a span measure or an
-  // interaction is also pushed as soon as its observer reports it, while the
+  // node as nothing. So a long task, an animation frame, a span measure, an
+  // interaction or a layout shift is also pushed as soon as its observer reports it, while the
   // document is alive; pagehide still sends whatever came after. That leaves
   // `longTasks` empty almost all the time, which is why in-page readers read
   // `longTaskLog` / `lastLongTaskEnd`.

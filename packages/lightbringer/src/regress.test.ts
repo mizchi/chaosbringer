@@ -9,7 +9,37 @@ import {
   type RegressInput,
 } from "./regress";
 
+describe("layoutShift regress", () => {
+  const withLs = (score: number): MedianSpan => ({ ...mspan("load", s(100)), layoutShift: { score: s(score) } });
+  it("flags a score growing past the threshold; a +10% move is not a regression", () => {
+    const r = regress({ x: { spans: [withLs(0.1)] } }, { x: { spans: [withLs(0.3)] } });
+    expect(r.regressions.map((f) => f.subject)).toEqual(["load.layoutShift.score"]);
+    const ok = regress({ x: { spans: [withLs(1)] } }, { x: { spans: [withLs(1.1)] } });
+    expect(ok.regressions).toEqual([]);
+  });
+  it("prints a sub-0.1 layoutShift change at the metric's precision", () => {
+    const r = regress({ x: { spans: [withLs(0.02)] } }, { x: { spans: [withLs(0.04)] } });
+    const out = formatRegress(r, { baselineLabel: "b", currentLabel: "c" });
+    expect(out.stdout[1]).toBe("\n  x\n    load / layoutShift.score  0.02 → 0.04  (+100%)  ✗");
+    expect(out.stderr).toEqual(["\n[regress] REGRESSIONS (1):", "  ✗ x / load.layoutShift.score 0.02 → 0.04 (+100%)"]);
+  });
+  it("counts a move of exactly the floor (0.02 → 0.03 is 0.00999… in floating point)", () => {
+    expect(classifyChange(s(0.02), s(0.03), 0.01)?.kind).toBe("regression");
+    expect(classifyChange(s(0.1), s(0.15), 0.05)?.kind).toBe("regression");
+    expect(classifyChange(s(0.03), s(0.02), 0.01)?.kind).toBe("improvement");
+  });
+  it("skips a span whose baseline has no layoutShift", () => {
+    const r = regress({ x: { spans: [mspan("load", s(100))] } }, { x: { spans: [withLs(0.3)] } });
+    expect(r.regressions).toEqual([]);
+  });
+});
+
 describe("default floors", () => {
+  it("gates layoutShift.score with a 0.01 floor", () => {
+    const m = REGRESS_SPAN_METRICS.find((x) => x.key === "layoutShift");
+    expect(m).toMatchObject({ label: "layoutShift.score", floor: 0.01 });
+  });
+
   // lightbringer-regress's published behaviour: callers with noisier runs
   // (chaosbringer crawls) raise these through `floors`, not the defaults.
   it("keeps the frame floors at 2 dropped frames and 16 ms", () => {

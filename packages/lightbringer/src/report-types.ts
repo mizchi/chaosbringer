@@ -4,6 +4,7 @@ import type { SpanNetwork, NetworkReport } from "./analyze/network";
 import type { SpanRender, SpanCpu } from "./analyze/render";
 import type { SpanMemory, MemoryTrend } from "./analyze/memory";
 import type { Coverage } from "./analyze/coverage";
+import type { SpanLayoutShift } from "./analyze/layout-shift";
 import type { PaintWaitRecord } from "./paint-wait";
 import type {
   VitalSample,
@@ -58,6 +59,8 @@ export interface Budget {
   droppedFrames?: number;
   /** upper bound on the worst frame gap in the span (ms) */
   longestFrameMs?: number;
+  /** upper bound on the span's layout-shift score (sum of non-input shift values; not CLS) */
+  layoutShift?: number;
 }
 
 export interface SpanReport {
@@ -83,6 +86,13 @@ export interface SpanReport {
   interaction?: SpanInteraction;
   /** frame cadence during the span (animation smoothness); absent if too few frames */
   frames?: SpanFrames;
+  /**
+   * Layout shifts inside the span: the sum of shift values not caused by recent
+   * input, counts, and the top shifted elements. Present on every span when the
+   * browser supports the Layout Instability API (zero-filled when nothing
+   * shifted); absent otherwise. Not CLS: CLS is the page's worst session window.
+   */
+  layoutShift?: SpanLayoutShift;
   /** span window in trace clock (monotonic μs). Used by the drilldown script. */
   traceWindowUs: [number, number];
   /** declared budget, if any (carried into the report so the median gate can read it) */
@@ -258,6 +268,7 @@ export const BUDGET_METRIC: Readonly<Record<BudgetMetric, (s: SpanReport) => num
   interactionMs: (s) => s.interaction?.maxDurationMs,
   droppedFrames: (s) => s.frames?.droppedFrames,
   longestFrameMs: (s) => s.frames?.longestFrameMs,
+  layoutShift: (s) => s.layoutShift?.score,
 };
 
 /** Budget violations on a single run (actual > budget). */

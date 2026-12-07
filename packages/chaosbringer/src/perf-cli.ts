@@ -37,6 +37,7 @@ import {
   formatRegress,
   gate,
   MEDIAN_BUDGET_STAT,
+  MEDIAN_DIGITS,
   parseBudgetFloors,
   regress,
   spanMedians,
@@ -536,10 +537,11 @@ export function gatePerf(
       // kept for its noisy-p75 warning.
       // BUDGET_METRIC has MEDIAN_BUDGET_STAT's keys, so `get` above vouches
       // for this reader too.
-      const read = BUDGET_METRIC[metric as BudgetMetric];
+      const budgetMetric = metric as BudgetMetric;
+      const read = BUDGET_METRIC[budgetMetric];
       const measured = raw.map((s) => read(s)).filter((v): v is number => typeof v === "number");
       if (measured.length < raw.length) {
-        if (measured.length > 0) values[key]![metric] = median(measured);
+        if (measured.length > 0) values[key]![metric] = median(measured, MEDIAN_DIGITS[budgetMetric]);
       } else {
         values[key]![metric] = get(span);
       }
@@ -633,11 +635,16 @@ export function regressPerf(
  * (rAFs, the quiet window), so it moves in frame-sized steps too; a clean
  * PR run saw a 51.4 → 60.7 ms click median (+18%) from runner noise alone.
  * A real slowdown in the handler still shows in scriptMs / blockingMs.
+ *
+ * layoutShift 0.05: a crawl clicks elements and shifts more than 500 ms
+ * after the input count, so a 0 -> tiny score would read as a "new"
+ * regression. 0.05 is half the CWV "good" CLS threshold (0.1).
  */
 export const CRAWL_REGRESS_FLOORS: Readonly<Record<string, number>> = {
   durationMs: 17,
   droppedFrames: 4,
   longestFrameMs: 17,
+  layoutShift: 0.05,
 };
 
 /**
