@@ -5,6 +5,7 @@
 ### Features
 
 * **`layoutShift` in perf budgets and regress.** `perfBudgets` accepts lightbringer's new per-span `layoutShift` (the span's sum of non-input layout shifts, not CLS), and budget messages print it at up to four decimals. `chaosbringer perf regress` compares `layoutShift.score` with a crawl floor of 0.05; baselines crawled before this have no `layoutShift` and are not compared on it.
+* **`chaosbringer scan` names six new catalog patterns.** Findings now point at the new waterfall-shape entries of `examples/perf-patterns`: `request-waterfall` at `dependent-chain-combine`, `script-injected-tag-chain` and `fetch-after-bundle`; `slow-action` at `lazy-chunk-then-fetch`; `vital-lcp` at `http1-queue-critical`; `slow-request` at `api-redirect-hop`.
 
 ## [0.15.0](https://github.com/mizchi/chaosbringer/compare/chaosbringer-v0.14.0...chaosbringer-v0.15.0) (2026-11-02)
 

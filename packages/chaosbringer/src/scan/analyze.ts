@@ -300,7 +300,7 @@ export interface ScanEnvironmentNote {
  * examples/perf-patterns measures how well these hold up on the catalog.
  */
 export const RULE_PATTERNS: Record<string, readonly string[]> = {
-  "vital-lcp": ["late-discovered-lcp", "lcp-lazy-hero", "font-block-foit", "late-font-discovery", "render-blocking-script", "oversized-image"],
+  "vital-lcp": ["late-discovered-lcp", "lcp-lazy-hero", "font-block-foit", "late-font-discovery", "render-blocking-script", "oversized-image", "http1-queue-critical"],
   "vital-cls": ["cls-image-no-dimensions", "cls-late-content", "font-swap-cls"],
   "vital-inp": ["long-task-click", "no-yield-before-work", "sync-xhr-click", "canvas-to-dataurl-sync", "sync-storage-on-input"],
   "vital-fcp": ["css-import-chain", "render-blocking-script", "print-stylesheet-blocking", "no-early-flush", "module-import-chain", "unbundled-modules", "revalidate-every-load"],
@@ -356,10 +356,21 @@ export const RULE_PATTERNS: Record<string, readonly string[]> = {
   "heap-growth": ["unbounded-memo-cache", "detached-dom-leak"],
   "memory-leak": ["detached-dom-leak", "listener-leak", "unbounded-memo-cache"],
   "chatty-action": ["analytics-per-event", "input-no-debounce", "polling-spam"],
-  "slow-action": ["idb-transaction-per-item", "sync-xhr-click", "over-fetching-api"],
-  "request-waterfall": ["request-waterfall", "css-import-chain", "module-import-chain", "waterfall-amplifies-delay", "late-discovered-lcp", "late-font-discovery", "unbundled-modules"],
+  "slow-action": ["idb-transaction-per-item", "sync-xhr-click", "over-fetching-api", "lazy-chunk-then-fetch"],
+  "request-waterfall": [
+    "request-waterfall",
+    "css-import-chain",
+    "module-import-chain",
+    "waterfall-amplifies-delay",
+    "late-discovered-lcp",
+    "late-font-discovery",
+    "unbundled-modules",
+    "dependent-chain-combine",
+    "script-injected-tag-chain",
+    "fetch-after-bundle",
+  ],
   "dropped-frames": ["layout-animation", "unthrottled-scroll", "long-task-click"],
-  "slow-request": ["no-cache-headers", "over-fetching-api", "cors-preflight-per-request"],
+  "slow-request": ["no-cache-headers", "over-fetching-api", "cors-preflight-per-request", "api-redirect-hop"],
   "heavy-resource": ["font-no-subset", "oversized-image", "uncompressed-bundle", "over-fetching-api", "inline-state-bloat", "eager-heavy-bundle"],
   "duplicate-request": ["duplicate-fetch", "retry-storm"],
   "per-item-requests": ["n-plus-one"],
