@@ -148,8 +148,9 @@ Per **span** (one `perf.measure(name, action)` region):
   - `connectionQueued` — a request on an HTTP/1.x origin queued more than
     50 ms while, at some instant during the queue, at least 6 other requests to
     that origin held a connection at once (6 is Chromium's per-host connection
-    limit). The peak is used rather than the count when the queue ends: the
-    queue ends because a socket was just freed, so at that instant the count
+    limit). This finding starts at CDP's `requestTime`, excluding route holds
+    before that timestamp. The peak is used rather than the count when the
+    queue ends: a socket was just freed, so at that instant the count
     reads 5 even when the pool was full; the cost is that a brief overlap of 6
     during a long queue also fires. Another request counts from the end of its own queue phase (from its
     start when it has no CDP timing), so requests still queued themselves are not
@@ -995,21 +996,12 @@ Things that bite, learned from the accuracy probe:
   `encodedKB`, `busyMs`, `waves`, and `thirdParty` are computed over *all* the
   span's requests; only the per-request `requests[]` list is truncated, so a
   request-heavy page doesn't bloat every report.
-- **`connectionQueued` cannot tell a `page.route` hold from a full connection
-  pool.** A request a `page.route` handler holds (before `route.continue()`)
-  shows in CDP as the same long queue phase as one waiting for a free HTTP/1.x
-  connection. The finding needs 6 or more other requests to the origin holding
-  a connection at once at some point during the queue, so a route that delays
-  one or two requests (or holds many of them together) is not reported, but a
-  route that delays a request while 6+ others to its origin are being served
-  is. A request a route handler holds, hangs (chaosbringer's `hang` fault) or
-  fulfills itself, and any request cancelled or still waiting before a
-  response arrived, has no CDP timing, so it counts as holding a connection from
-  its start until it ends, though it takes none: hung or held requests on the
-  origin can make a delayed request look pool-queued. Read `connectionQueued`
-  from a run without route-held, hung or delaying faults, or navigations that
-  cancel in-flight requests, on that origin. Chromium also keeps separate
-  connection pools per origin for credentialed and uncredentialed requests and
+- **`connectionQueued` estimates pool occupancy.** Per-request
+  `timing.queueMs` can include a `page.route` hold before CDP's `requestTime`.
+  The finding starts at `requestTime`. Other requests without CDP timing
+  count from their request start, so hung requests, route-fulfilled responses,
+  and requests cancelled before a response can inflate the count. Chromium
+  also keeps separate connection pools for credentialed and uncredentialed requests and
   per network isolation key (e.g. a cross-site iframe), while the finding counts
   every request to the origin, so it can over-count the requests competing for
   one pool.
