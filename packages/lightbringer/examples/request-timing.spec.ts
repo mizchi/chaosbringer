@@ -17,6 +17,8 @@ const NO_STORE = { "cache-control": "no-store" };
 let server: http.Server;
 let port = 0;
 const origin = () => `http://127.0.0.1:${port}`;
+const fanout = (n: number, prefix: string, then = "") =>
+  `<script>Promise.all(Array.from({ length: ${n} }, (_, i) => fetch("${prefix}" + i).then((r) => r.text())))${then}.then(() => { document.title = "ready"; });</script>`;
 
 test.beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -25,13 +27,10 @@ test.beforeAll(async () => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", ...NO_STORE });
       res.end(`<!doctype html><meta charset=utf-8>${body}`);
     };
-    const fanout = (n: number, prefix: string) =>
-      `<script>Promise.all(Array.from({ length: ${n} }, (_, i) => fetch("${prefix}" + i).then((r) => r.text()))).then(() => { document.title = "ready"; });</script>`;
     if (path === "/")
       return html(
         `<img src="/hero.png" width="800" height="500" alt="">` +
-          `<script>Promise.all(Array.from({ length: ${PARALLEL} }, (_, i) => fetch("/slow/" + i).then((r) => r.text())))` +
-          `.then(() => fetch("/api/data")).then((r) => r.text()).then(() => { document.title = "ready"; });</script>`,
+          fanout(PARALLEL, "/slow/", `.then(() => fetch("/api/data")).then((r) => r.text())`),
       );
     if (path.startsWith("/fanout/")) return html(`<p>fanout</p>${fanout(Number(path.split("/")[2]), "/slow/")}`);
     if (path === "/held") return html(`<p>held</p>${fanout(2, "/held/")}`);

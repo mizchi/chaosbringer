@@ -115,6 +115,19 @@ describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () =
   it("does not fire at or under the queue threshold", () => {
     expect(buildNetworkFindings([...parallel("http://a.test", 6), queued("http://a.test/q", 50)], undefined)).toBeUndefined();
   });
+
+  it("does not fire for a cache hit, nor count cache hits as in flight", () => {
+    expect(buildNetworkFindings([...parallel("http://a.test", 6), { ...queued("http://a.test/q", 300), fromCache: true }], undefined)).toBeUndefined();
+    const cached = parallel("http://a.test", 6).map((q) => ({ ...q, fromCache: true }));
+    expect(buildNetworkFindings([...cached, queued("http://a.test/q", 300)], undefined)).toBeUndefined();
+  });
+
+  it("ignores an opaque-origin request", () => {
+    const opaque = Array.from({ length: 6 }, (_, i) =>
+      req({ url: `about:blank#p${i}`, protocol: "http/1.1", startEpochMs: T0, endEpochMs: T0 + 400 }),
+    );
+    expect(buildNetworkFindings([...opaque, queued("about:blank#q", 200)], undefined)).toBeUndefined();
+  });
 });
 
 describe("finding (c): slowest requests' server time split by Server-Timing", () => {

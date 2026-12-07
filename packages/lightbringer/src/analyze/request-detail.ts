@@ -31,12 +31,18 @@ export function parseServerTiming(headers: Record<string, unknown> | undefined):
     for (const line of v.split("\n")) {
       for (const item of line.split(",")) {
         const e = parseEntry(item);
-        if (e && out.length < SERVER_TIMING_MAX) out.push(e);
+        if (!e) continue;
+        out.push(e);
+        if (out.length === SERVER_TIMING_MAX) return out;
       }
     }
   }
   return out;
 }
+
+const DECIMAL = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/g;
 
 function parseEntry(item: string): ServerTimingEntry | undefined {
   const [rawName = "", ...params] = item.split(";");
@@ -50,10 +56,11 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
     let val = p.slice(eq + 1).trim();
     if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
     if (key === "dur" && e.durationMs === undefined) {
-      const n = Number(val);
-      if (val !== "" && Number.isFinite(n)) e.durationMs = n;
+      // a decimal number, as the spec's floating-point parse reads it (no hex)
+      if (DECIMAL.test(val)) e.durationMs = Number(val);
     } else if (key === "desc" && e.description === undefined) {
-      e.description = val;
+      // server-controlled text the summary prints: no control characters
+      e.description = val.replace(CONTROL_CHARS, "");
     }
   }
   return e;
@@ -115,13 +122,16 @@ export interface RequestDetail {
 
 const ok = (n: number | undefined): n is number => n != null && n >= 0;
 
+/** ms from the request's start to the base of its CDP timing (`requestTime`). */
+const timingBaseMs = (r: NetReq, t: CdpResourceTiming): number => (t.requestTime - r.startMono) * 1000;
+
 /** ms from the request's start until it left the queue (got a connection). */
 function queueEndOffsetMs(r: NetReq): number | undefined {
   const t = r.timing;
   if (!t) return undefined;
   const firstNet = [t.proxyStart, t.dnsStart, t.connectStart, t.sendStart].find(ok);
   if (firstNet == null) return undefined;
-  return Math.max(0, (t.requestTime - r.startMono) * 1000 + firstNet);
+  return Math.max(0, timingBaseMs(r, t) + firstNet);
 }
 
 /** When the request sat in the queue (epoch ms), from its CDP timing; undefined without one. */
@@ -146,7 +156,7 @@ export function requestPhases(r: NetReq): RequestPhases | undefined {
   const headers = ok(t.receiveHeadersStart) ? t.receiveHeadersStart : t.receiveHeadersEnd;
   if (!cache && ok(t.sendEnd) && ok(headers)) out.waitMs = round(headers - t.sendEnd);
   if (r.endEpochMs != null && ok(t.receiveHeadersEnd)) {
-    const headersEnd = r.startEpochMs + (t.requestTime - r.startMono) * 1000 + t.receiveHeadersEnd;
+    const headersEnd = r.startEpochMs + timingBaseMs(r, t) + t.receiveHeadersEnd;
     out.downloadMs = round(Math.max(0, r.endEpochMs - headersEnd));
   }
   return Object.keys(out).length > 0 ? out : undefined;

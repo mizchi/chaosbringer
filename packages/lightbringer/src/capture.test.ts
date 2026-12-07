@@ -38,9 +38,9 @@ const timing = (over: Record<string, number> = {}) => ({
   receiveHeadersStart: 50.1, receiveHeadersEnd: 50.6,
   ...over,
 });
-const received = (requestId: string, response: Record<string, unknown>, type = "Image") => ({
+const received = (requestId: string, response: Record<string, unknown>) => ({
   requestId,
-  type,
+  type: "Image",
   timestamp: 100.06,
   response: { url: "http://a.test/i.png", status: 200, mimeType: "image/png", connectionReused: false, protocol: "http/1.1", headers: {}, ...response },
 });

@@ -71,30 +71,33 @@ function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriority
 
 const isHttp1 = (protocol: string | undefined) => protocol != null && /^http\/1(\.[01])?$/i.test(protocol);
 
+/** The URL's origin; undefined when unparsable or opaque ("null"). */
+function originOf(url: string): string | undefined {
+  try {
+    const o = new URL(url).origin;
+    return o === "null" ? undefined : o;
+  } catch {
+    return undefined;
+  }
+}
+
 function connectionQueued(reqs: NetReq[]): QueuedRequest[] {
   const origins = new Map<NetReq, string | undefined>();
-  const originOf = (r: NetReq) => {
-    if (!origins.has(r)) {
-      let o: string | undefined;
-      try {
-        o = new URL(r.url).origin;
-      } catch {
-        o = undefined;
-      }
-      origins.set(r, o);
-    }
+  const originOfReq = (r: NetReq) => {
+    if (!origins.has(r)) origins.set(r, originOf(r.url));
     return origins.get(r);
   };
   const out: QueuedRequest[] = [];
   for (const r of reqs) {
-    if (!isHttp1(r.protocol)) continue;
-    const q = queuedInterval(r); // undefined without response.timing: skipped
+    // a cache hit takes no socket from the pool
+    if (r.fromCache || !isHttp1(r.protocol)) continue;
+    const q = queuedInterval(r);
     if (!q || q[1] - q[0] <= QUEUE_FINDING_MS) continue;
-    const origin = originOf(r);
-    if (!origin || origin === "null") continue;
+    const origin = originOfReq(r);
+    if (!origin) continue;
     const others: Array<[number, number]> = [];
     for (const o of reqs) {
-      if (o === r || originOf(o) !== origin) continue;
+      if (o === r || o.fromCache || originOfReq(o) !== origin) continue;
       others.push([o.startEpochMs, o.endEpochMs ?? o.failedEpochMs ?? Infinity]);
     }
     const inFlight = peakOverlap(q, others);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseServerTiming } from "./request-detail";
+import type { NetReq } from "./network";
+import { parseServerTiming, requestPhases } from "./request-detail";
 
 describe("parseServerTiming", () => {
   it("parses several entries, with and without dur / desc", () => {
@@ -39,5 +40,38 @@ describe("parseServerTiming", () => {
     expect(parseServerTiming({ "server-timing": 42 })).toEqual([]);
     expect(parseServerTiming(undefined)).toEqual([]);
     expect(parseServerTiming({})).toEqual([]);
+  });
+
+  it("strips control characters from desc, so a server cannot write escapes into the summary", () => {
+    expect(parseServerTiming({ "server-timing": 'db;desc="a\x1b[31mb"' })).toEqual([{ name: "db", description: "a[31mb" }]);
+  });
+
+  it("takes dur as a decimal number only (no hex)", () => {
+    expect(parseServerTiming({ "server-timing": "a;dur=0x10, b;dur=1e3, c;dur=-2.5" })).toEqual([
+      { name: "a" },
+      { name: "b", durationMs: 1000 },
+      { name: "c", durationMs: -2.5 },
+    ]);
+  });
+
+  it("keeps at most 16 entries", () => {
+    const header = Array.from({ length: 20 }, (_, i) => `m${i};dur=${i}`).join(", ");
+    expect(parseServerTiming({ "server-timing": header })).toEqual(
+      Array.from({ length: 16 }, (_, i) => ({ name: `m${i}`, durationMs: i })),
+    );
+  });
+});
+
+describe("requestPhases", () => {
+  it("measures the server wait to receiveHeadersEnd when receiveHeadersStart is missing", () => {
+    const r: NetReq = {
+      url: "http://a.test/x",
+      type: "Fetch",
+      startMono: 100,
+      startEpochMs: 1_700_000_000_000,
+      connectionReused: true,
+      timing: { requestTime: 100, sendStart: 1, sendEnd: 1.5, receiveHeadersStart: -1, receiveHeadersEnd: 31.5 },
+    };
+    expect(requestPhases(r)?.waitMs).toBe(30);
   });
 });
