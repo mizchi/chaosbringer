@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildSpanFrames, buildSpanInteraction, pickAttribution } from "./vitals";
 
 describe("pickAttribution", () => {
-  it("keeps the LCP element under web-vitals 6's name, target", () => {
+  it("keeps the LCP element under web-vitals 5+'s name, target", () => {
     expect(pickAttribution("LCP", { target: "img#hero", url: "http://x.test/hero.jpg" })).toEqual({ target: "img#hero", url: "http://x.test/hero.jpg" });
   });
   it("keeps INP's longestScript* fields and totals", () => {
