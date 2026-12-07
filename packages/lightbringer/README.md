@@ -129,7 +129,7 @@ Per **span** (one `perf.measure(name, action)` region):
   report-only: no budget, no median, no regress.
   - `interaction.scripts`: the top 5 scripts of the long animation frames
     overlapping `[start, min(processingEnd, start + duration)]` (processingEnd
-    widened, first join detail below), counted from
+    of the widened processing bounds, first join detail below), counted from
     the interaction's start on (a script after processingEnd still counts, as
     `presentation-delay`), longest in-window time first; the first is the
     culprit. Each has `source`, `function`, `invoker`, `invokerType`,
