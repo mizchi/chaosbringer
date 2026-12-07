@@ -65,6 +65,7 @@ export interface InteractionBreakdown {
   scriptMs: number;
   styleAndLayoutMs: number;
   paintMs: number;
+  /** nextPaint − start minus the other three; not clamped, so it can be negative (paint is clamped at 0, Ruling R8) */
   unattributedMs: number;
 }
 

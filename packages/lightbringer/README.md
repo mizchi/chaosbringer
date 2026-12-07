@@ -126,12 +126,18 @@ Per **span** (one `perf.measure(name, action)` region):
   When long animation frames overlap the worst interaction, it also carries
   the two fields below; both are absent otherwise. Both are report-only: no
   budget, no median, no regress.
-  - `interaction.scripts`: the top 5 scripts that ran in its window
-    (`[start, min(processingEnd, start + duration)]`), longest in-window time
-    first; the first is the culprit. Each has `source`, `function`, `invoker`,
+  - `interaction.scripts`: the top 5 scripts of the long animation frames
+    overlapping `[start, min(processingEnd, start + duration)]`, counted from
+    the interaction's start on (a script after processingEnd still counts, as
+    `presentation-delay`), longest in-window time first; the first is the
+    culprit. Each has `source`, `function`, `invoker`,
     `invokerType`, `intersectingMs` (in-window time), `forcedLayoutMs` (its
     forced style + layout in the window), `pauseMs` and `subpart`
-    (`input-delay` / `processing-duration` / `presentation-delay`). A script
+    (`input-delay` / `processing-duration` / `presentation-delay`). `subpart` is
+    measured against the processing span of every event presented in the same
+    frame (web-vitals' render-time grouping), not against the worst entry's
+    input / proc / present shown on the `inp` line, so the two can disagree
+    (e.g. `proc ~0` with a culprit `in processing-duration`). A script
     outside its frame's 5 longest is counted and listed without the four names.
   - `interaction.breakdown`: `scriptMs` / `styleAndLayoutMs` / `paintMs` /
     `unattributedMs`, split as web-vitals 6.2.3 splits INP. Forced layout is

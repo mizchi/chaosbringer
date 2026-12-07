@@ -90,6 +90,11 @@ describe("logSummary's interaction culprit", () => {
     expect(out).toContain("↳ culprit script (outside its frame's 5 longest scripts) 30ms in input-delay");
   });
 
+  it("falls back to \"script\" when the collector gave an empty invokerType", () => {
+    const out = printed([withInteraction({ ...base, scripts: [{ source: "http://x/a.js", function: "f", invoker: "", invokerType: "", intersectingMs: 30, forcedLayoutMs: 0, pauseMs: 0, subpart: "input-delay" }], breakdown: { scriptMs: 30, styleAndLayoutMs: 0, paintMs: 0, unattributedMs: 186 } })]);
+    expect(out).toContain("↳ culprit script /a.js:f 30ms in input-delay");
+  });
+
   it("prints neither line for an interaction without attribution", () => {
     const out = printed([withInteraction(base)]);
     expect(out).toMatch(/inp\s+click=216ms/);

@@ -373,7 +373,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
           culprit.pauseMs > 0 ? `pause ${culprit.pauseMs}ms` : "",
         ].filter(Boolean).join(", ");
         lines.push(
-          `      ${p.dim("↳ culprit")} ${p.cyan(`${culprit.invokerType ?? "script"} ${where} ${culprit.intersectingMs}ms in ${culprit.subpart}`)}` +
+          `      ${p.dim("↳ culprit")} ${p.cyan(`${culprit.invokerType || "script"} ${where} ${culprit.intersectingMs}ms in ${culprit.subpart}`)}` +
             (extra ? p.dim(` (${extra})`) : ""),
         );
       }

@@ -142,6 +142,7 @@ describe("attributeInteraction", () => {
 
   it("clamps paint at 0 when the rounded duration ends before the last LoAF (Ruling R8)", () => {
     const loaf: AttributableLoaf = { epochStart: 1100, duration: 120, epochStyleAndLayoutStart: 1200 }; // ends 1220 > nextPaint 1200
-    expect(attributeInteraction(it0, [loaf])!.breakdown.paintMs).toBe(0);
+    // unattributed takes the remainder unclamped: 200 - 0 - 20 - 0
+    expect(attributeInteraction(it0, [loaf])!.breakdown).toEqual({ scriptMs: 0, styleAndLayoutMs: 20, paintMs: 0, unattributedMs: 180 });
   });
 });
