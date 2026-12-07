@@ -88,7 +88,7 @@ export function buildSpanReport(
     render,
     memory: s.memory,
     ...(navigations > 0 ? { navigations } : {}),
-    interaction: buildSpanInteraction(s, entries.events),
+    interaction: buildSpanInteraction(s, entries.events, entries.loaf),
     frames: buildSpanFrames(s, entries.frames),
     ...(entries.layoutShiftSupported
       ? { layoutShift: buildSpanLayoutShift(s, entries.layoutShifts ?? []) }

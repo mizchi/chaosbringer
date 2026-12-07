@@ -387,3 +387,40 @@ describe("LoAF scripts in the report", () => {
     expect(printed(r)).not.toContain("↳ loaf");
   });
 });
+
+describe("buildReport interaction attribution", () => {
+  const ev = { start: 100, duration: 200, type: "click", processingStart: 110, processingEnd: 290 };
+  const timedLoaf = {
+    start: 105, duration: 190, blocking: 140, styleAndLayoutStart: 280, renderStart: 275,
+    scripts: [{ sourceURL: "http://x.test/slow-click.js", sourceFunctionName: "slowClickHandler", invoker: "BUTTON#slow.onclick", invokerType: "event-listener", duration: 170, forcedStyleAndLayoutDuration: 0 }],
+    scriptTimings: [{ startTime: 110, executionStart: 111, duration: 170, pauseDuration: 0, forcedStyleAndLayoutDuration: 0, kept: 0 }],
+    forcedLayout: 0,
+  };
+  const build = (loaf: DrainPayload["loaf"], events = [ev]) => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ loaf, events }));
+    return buildReport("t", "http://x.test/a", acc, [span("click", 1_000_000, 1_001_000)], []);
+  };
+
+  it("names the slow handler and splits the interaction", () => {
+    const it = build([timedLoaf]).spans[0].interaction!;
+    expect(it.scripts![0]).toMatchObject({ source: "http://x.test/slow-click.js", function: "slowClickHandler", subpart: "processing-duration" });
+    expect(it.breakdown!.scriptMs).toBe(170);
+  });
+
+  it("serializes exactly as before with no LoAF (a browser without LoAF)", () => {
+    const r = build([]);
+    expect(JSON.stringify(r.spans[0].interaction)).toBe(
+      JSON.stringify({ count: 1, maxDurationMs: 200, type: "click", inputDelayMs: 10, processingMs: 180, presentationMs: 10 }),
+    );
+  });
+
+  it("a span with no interaction is unchanged: no interaction, cpu keys as before", () => {
+    const r = build([timedLoaf], []);
+    expect(r.spans[0].interaction).toBeUndefined();
+    expect(Object.keys(r.spans[0].cpu).sort()).toEqual(
+      ["blockingMs", "forcedLayoutMs", "loafCount", "loafScripts", "longTaskCount", "maxLoafBlockingMs", "maxLongTaskMs"],
+    );
+    expect(JSON.stringify(r.spans[0].cpu)).not.toMatch(/scriptTimings|epochStyleAndLayoutStart|renderStart/);
+  });
+});

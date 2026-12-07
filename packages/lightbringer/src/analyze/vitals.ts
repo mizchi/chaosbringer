@@ -1,6 +1,7 @@
 // User-perceived performance analysis. Web-vitals attribution sub-parts
 // (pickAttribution), per-span INP from Event Timing (buildSpanInteraction), and
 // frame cadence from a rAF probe (buildSpanFrames). Pure: consumes plain records.
+import { attributeInteraction, type AttributableLoaf, type InteractionBreakdown, type InteractionScript } from "./interaction";
 import { inEpochWindow, round, type EpochWindow } from "./util";
 
 export interface VitalSample {
@@ -29,6 +30,17 @@ export interface SpanInteraction {
   processingMs: number;
   /** time from handlers done to the next paint */
   presentationMs: number;
+  /**
+   * Scripts that ran in the worst interaction's window, the longest first (top
+   * 5); the first is the culprit. Absent when no overlapping LoAF reported a
+   * script in the window.
+   */
+  scripts?: InteractionScript[];
+  /**
+   * Where the worst interaction's time went, split as web-vitals 6.2.3 splits
+   * INP. Absent when no LoAF overlaps it (browser without LoAF, or a short frame).
+   */
+  breakdown?: InteractionBreakdown;
 }
 
 /**
@@ -105,11 +117,28 @@ export function pickAttribution(
 export function buildSpanInteraction(
   span: EpochWindow,
   events: EpochEvent[],
+  loaf: readonly AttributableLoaf[] = [],
 ): SpanInteraction | undefined {
   const inWindow = events.filter((e) => inEpochWindow(e.epochStart, span));
   if (inWindow.length === 0) return undefined;
   let worst = inWindow[0];
   for (const e of inWindow) if (e.duration > worst.duration) worst = e;
+  // processingStart / processingEnd are on the event's document clock, like `start`.
+  // The join's processing bounds span the worst entry's render-time group (events
+  // presented within 8 ms of it), as web-vitals' groupEntriesByRenderTime does:
+  // on a click the worst entry is pointerdown/pointerup, not the click (Ruling R3).
+  const renderEnd = worst.epochStart + worst.duration;
+  const group = inWindow.filter((e) => Math.abs(e.epochStart + e.duration - renderEnd) <= 8);
+  const epochOf = (e: EpochEvent, t: number) => e.epochStart + (t - e.start);
+  const attribution = attributeInteraction(
+    {
+      epochStart: worst.epochStart,
+      duration: worst.duration,
+      epochProcessingStart: Math.min(...group.map((e) => epochOf(e, e.processingStart))),
+      epochProcessingEnd: Math.max(...group.map((e) => epochOf(e, e.processingEnd))),
+    },
+    loaf,
+  );
   return {
     count: inWindow.length,
     maxDurationMs: round(worst.duration),
@@ -117,6 +146,8 @@ export function buildSpanInteraction(
     inputDelayMs: round(worst.processingStart - worst.start),
     processingMs: round(worst.processingEnd - worst.processingStart),
     presentationMs: round(worst.start + worst.duration - worst.processingEnd),
+    ...(attribution?.scripts ? { scripts: attribution.scripts } : {}),
+    ...(attribution ? { breakdown: attribution.breakdown } : {}),
   };
 }
 
