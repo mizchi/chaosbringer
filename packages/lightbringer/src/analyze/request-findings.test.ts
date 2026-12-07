@@ -104,6 +104,19 @@ describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () =
     expect(buildNetworkFindings([...holding, queued("http://a.test/q", 300)], undefined)?.connectionQueued?.[0]?.inFlight).toBe(6);
   });
 
+  it("counts the peak, so a holder ending exactly as the queue ends still counts (a full pool frees a socket then)", () => {
+    const holding = Array.from({ length: 6 }, (_, i) =>
+      req({
+        url: `http://a.test/h/${i}`,
+        protocol: "http/1.1",
+        startEpochMs: T0,
+        endEpochMs: i === 0 ? T0 + 310 : T0 + 400,
+        timing: { requestTime: 0, sendStart: 0, sendEnd: 0.1, receiveHeadersEnd: 300 },
+      }),
+    );
+    expect(buildNetworkFindings([...holding, queued("http://a.test/q", 300)], undefined)?.connectionQueued?.[0]?.inFlight).toBe(6);
+  });
+
   it("does not count others while they are queued themselves (7+ requests held together by page.route)", () => {
     const held = Array.from({ length: 8 }, (_, i) => queued(`http://a.test/held/${i}`, 300));
     expect(buildNetworkFindings(held, undefined)).toBeUndefined();
@@ -160,7 +173,43 @@ describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () =
   });
 });
 
-describe("finding (c): slowest requests' server time split by Server-Timing", () => {
+/** a request with Server-Timing whose CDP timing puts `waitMs` between send and headers */
+const withWait = (url: string, totalMs: number, waitMs: number): NetReq =>
+  req({
+    url,
+    endEpochMs: T0 + totalMs,
+    serverTiming: [{ name: "app" }],
+    timing: { requestTime: 0, sendStart: 0.5, sendEnd: 1, receiveHeadersStart: 1 + waitMs, receiveHeadersEnd: 1 + waitMs },
+  });
+
+describe("finding (c): server time split by Server-Timing, longest server wait first", () => {
+  it("ranks by server wait, not total duration", () => {
+    const slowBeacon = withWait("http://a.test/beacon", 900, 5);
+    const api = withWait("http://a.test/api", 400, 300);
+    expect(buildNetworkFindings([slowBeacon, api], undefined)?.serverTime?.map((s) => s.url)).toEqual([
+      "http://a.test/api",
+      "http://a.test/beacon",
+    ]);
+  });
+
+  it("puts requests with no CDP timing after those with a wait, by total duration", () => {
+    const c = req({ url: "http://a.test/c", endEpochMs: T0 + 2000, serverTiming: [{ name: "app" }] });
+    const d = req({ url: "http://a.test/d", endEpochMs: T0 + 800, serverTiming: [{ name: "app" }] });
+    const e = withWait("http://a.test/e", 50, 10);
+    const out = buildNetworkFindings([d, c, e], undefined)?.serverTime;
+    expect(out?.map((s) => s.url)).toEqual(["http://a.test/e", "http://a.test/c", "http://a.test/d"]);
+    expect(out?.[1]).not.toHaveProperty("waitMs");
+  });
+
+  it("breaks a server-wait tie by total duration, and keeps the 5 longest waits", () => {
+    const tie = buildNetworkFindings([withWait("http://a.test/short", 300, 100), withWait("http://a.test/long", 600, 100)], undefined);
+    expect(tie?.serverTime?.map((s) => s.url)).toEqual(["http://a.test/long", "http://a.test/short"]);
+    const six = Array.from({ length: 6 }, (_, i) => withWait(`http://a.test/${i}`, 500, 10 + i * 10));
+    const kept = buildNetworkFindings(six, undefined)?.serverTime?.map((s) => s.url);
+    expect(kept).toHaveLength(5);
+    expect(kept).not.toContain("http://a.test/0");
+  });
+
   it("is produced when Server-Timing is present", () => {
     const api = req({
       url: "http://a.test/api",

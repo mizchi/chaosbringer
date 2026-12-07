@@ -2,7 +2,7 @@
 // late or where its server time went. Pure: reads NetReq records.
 import { round } from "./util";
 import type { NetReq } from "./network";
-import { isBelowHigh, queuedInterval, requestPhases, type ServerTimingEntry } from "./request-detail";
+import { finalPriority, isBelowHigh, queuedInterval, requestPhases, type ServerTimingEntry } from "./request-detail";
 
 /** A queue longer than this (ms) on an HTTP/1.x origin is a finding candidate. */
 export const QUEUE_FINDING_MS = 50;
@@ -33,7 +33,7 @@ export interface QueuedRequest {
   inFlight: number;
 }
 
-/** (c) A slow request's server time, split by its `Server-Timing`. */
+/** (c) A request's server time, split by its `Server-Timing`. */
 export interface ServerTimeSplit {
   url: string;
   durationMs: number;
@@ -46,7 +46,10 @@ export interface NetworkFindings {
   lcpLowPriority?: LowPriorityLcp;
   /** longest queue first, at most 5 */
   connectionQueued?: QueuedRequest[];
-  /** slowest first, at most 5, over requests that carried Server-Timing */
+  /**
+   * longest server wait (`waitMs`) first, then those without CDP timing by
+   * total duration; at most 5, over requests that carried Server-Timing
+   */
   serverTime?: ServerTimeSplit[];
 }
 
@@ -71,7 +74,7 @@ function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriority
   return {
     url: r.url,
     initialPriority: r.initialPriority,
-    finalPriority: r.priority ?? r.initialPriority,
+    finalPriority: finalPriority(r) ?? r.initialPriority,
     ...(r.fromCache ? { fromCache: true as const } : {}),
   };
 }
@@ -109,6 +112,8 @@ function connectionQueued(reqs: NetReq[]): QueuedRequest[] {
       // without CDP timing, count it from its start
       others.push([queuedInterval(o)?.[1] ?? o.startEpochMs, o.endEpochMs ?? o.failedEpochMs ?? Infinity]);
     }
+    // the peak, not the count when the queue ends: the queue ends because a
+    // socket was just freed, so that count reads 5 with a full pool
     const inFlight = peakOverlap(q, others);
     if (inFlight < HTTP1_CONNECTIONS_PER_HOST) continue;
     out.push({ url: r.url, origin, protocol: r.protocol!, queueMs: round(q[1] - q[0]), inFlight });
@@ -148,5 +153,12 @@ function serverTime(reqs: NetReq[]): ServerTimeSplit[] {
       serverTiming: r.serverTiming,
     });
   }
-  return out.sort((a, b) => b.durationMs - a.durationMs).slice(0, FINDINGS_LIMIT);
+  return out
+    .sort(
+      (a, b) =>
+        Number(a.waitMs == null) - Number(b.waitMs == null) ||
+        (b.waitMs ?? 0) - (a.waitMs ?? 0) ||
+        b.durationMs - a.durationMs,
+    )
+    .slice(0, FINDINGS_LIMIT);
 }

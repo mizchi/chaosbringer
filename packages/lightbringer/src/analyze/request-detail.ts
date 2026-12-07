@@ -14,14 +14,17 @@ export interface ServerTimingEntry {
 
 /** Entries kept per response: a header is attacker-sized, a report is not. */
 const SERVER_TIMING_MAX = 16;
+/** Longest metric name kept, and where a desc is cut: for the same reason. */
+const SERVER_TIMING_TEXT_MAX = 200;
 /** RFC 9110 token: what a metric name may be. */
 const TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
 /**
  * Parse `Server-Timing` from CDP response headers. The header is looked up
  * case-insensitively; CDP joins repeated headers with `\n`, so the value is
- * split on `\n` and then on `,`. An entry whose name is not a token is
- * dropped, so a malformed header yields no entries rather than an error.
+ * split on `\n` and then on `,` (outside a quoted `desc`). An entry whose name
+ * is not a token is dropped, so a malformed header yields no entries rather
+ * than an error.
  */
 export function parseServerTiming(headers: Record<string, unknown> | undefined): ServerTimingEntry[] {
   if (!headers) return [];
@@ -29,7 +32,7 @@ export function parseServerTiming(headers: Record<string, unknown> | undefined):
   for (const [k, v] of Object.entries(headers)) {
     if (k.toLowerCase() !== "server-timing" || typeof v !== "string") continue;
     for (const line of v.split("\n")) {
-      for (const item of line.split(",")) {
+      for (const item of splitUnquoted(line, ",")) {
         const e = parseEntry(item);
         if (!e) continue;
         out.push(e);
@@ -40,21 +43,39 @@ export function parseServerTiming(headers: Record<string, unknown> | undefined):
   return out;
 }
 
+/** Split on `sep` outside `"…"` runs (a `\"` inside one does not end it). */
+function splitUnquoted(s: string, sep: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted && c === "\\") i++;
+    else if (c === '"') quoted = !quoted;
+    else if (!quoted && c === sep) {
+      out.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(s.slice(start));
+  return out;
+}
+
 const DECIMAL = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/g;
 
 function parseEntry(item: string): ServerTimingEntry | undefined {
-  const [rawName = "", ...params] = item.split(";");
+  const [rawName = "", ...params] = splitUnquoted(item, ";");
   const name = rawName.trim();
-  if (!TOKEN.test(name)) return undefined;
+  if (!TOKEN.test(name) || name.length > SERVER_TIMING_TEXT_MAX) return undefined;
   const e: ServerTimingEntry = { name };
   for (const p of params) {
     const eq = p.indexOf("=");
     if (eq < 0) continue;
     const key = p.slice(0, eq).trim().toLowerCase();
     let val = p.slice(eq + 1).trim();
-    if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1);
+    if (val.length >= 2 && val.startsWith('"') && val.endsWith('"')) val = val.slice(1, -1).replace(/\\(.)/g, "$1");
     if (key === "dur" && e.durationMs === undefined) {
       // a decimal number, as the spec's floating-point parse reads it (no hex)
       if (DECIMAL.test(val)) {
@@ -63,7 +84,8 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
       }
     } else if (key === "desc" && e.description === undefined) {
       // server-controlled text the summary prints: no control characters
-      e.description = val.replace(CONTROL_CHARS, "");
+      const desc = val.replace(CONTROL_CHARS, "");
+      e.description = desc.length > SERVER_TIMING_TEXT_MAX ? `${desc.slice(0, SERVER_TIMING_TEXT_MAX)}…` : desc;
     }
   }
   return e;
@@ -178,12 +200,17 @@ export function isBelowHigh(priority: string | undefined): boolean {
   return rank != null && rank < PRIORITY_RANK.High!;
 }
 
+/** The request's latest priority: the last hop's initialPriority, then any `resourceChangedPriority`. */
+export function finalPriority(r: NetReq): string | undefined {
+  return r.priority ?? r.initialPriority;
+}
+
 export function requestDetail(r: NetReq): RequestDetail {
   const timing = requestPhases(r);
   return {
     ...(timing ? { timing } : {}),
     ...(r.protocol ? { protocol: r.protocol } : {}),
-    ...(r.initialPriority ? { priority: { initial: r.initialPriority, final: r.priority ?? r.initialPriority } } : {}),
+    ...(r.initialPriority ? { priority: { initial: r.initialPriority, final: finalPriority(r) ?? r.initialPriority } } : {}),
     ...(r.earlyHints ? { earlyHints: true as const } : {}),
     ...(r.serverTiming && r.serverTiming.length > 0 ? { serverTiming: r.serverTiming } : {}),
   };

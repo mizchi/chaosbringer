@@ -220,6 +220,33 @@ describe("NetworkRecorder: per-request detail", () => {
     expect(detailOf(r, "http://a.test/p.png")).not.toHaveProperty("serverTiming");
   });
 
+  it("keeps a service worker's Server-Timing only when the worker fetched from the network", () => {
+    const r = new NetworkRecorder();
+    const cases: Array<[string, string | undefined]> = [
+      ["cache-storage", "cache-storage"],
+      ["http-cache", "http-cache"],
+      ["network", "network"],
+      ["fallback-code", "fallback-code"],
+      ["unknown", undefined],
+    ];
+    cases.forEach(([name, source], i) => {
+      const id = String(i + 1);
+      r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent(id, `http://a.test/${name}`, 0, "Fetch"));
+      r.handle(PAGE_SCOPE, "Network.responseReceived", received(id, {
+        fromServiceWorker: true,
+        ...(source ? { serviceWorkerResponseSource: source } : {}),
+        headers: { "server-timing": "db;dur=12" },
+      }));
+      r.handle(PAGE_SCOPE, "Network.loadingFinished", finished(id, 80, 100));
+    });
+    // replayed headers describe a server run this request did not cause
+    expect(detailOf(r, "http://a.test/cache-storage")).not.toHaveProperty("serverTiming");
+    expect(detailOf(r, "http://a.test/http-cache")).not.toHaveProperty("serverTiming");
+    expect(detailOf(r, "http://a.test/unknown")).not.toHaveProperty("serverTiming");
+    expect(detailOf(r, "http://a.test/network").serverTiming).toEqual([{ name: "db", durationMs: 12 }]);
+    expect(detailOf(r, "http://a.test/fallback-code").serverTiming).toEqual([{ name: "db", durationMs: 12 }]);
+  });
+
   it("keeps a changed priority, the Early Hints flag and Server-Timing", () => {
     const r = new NetworkRecorder();
     r.handle(PAGE_SCOPE, "Network.requestWillBeSent", withPriority(sent("1", "http://a.test/i.png", 0, "Image"), "Low"));

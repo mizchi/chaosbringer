@@ -117,8 +117,10 @@ Per **span** (one `perf.measure(name, action)` region):
     `final`, after any `resourceChangedPriority`.
   - `earlyHints: true` — a 103 arrived.
   - `serverTiming` — `name`, `durationMs`, `description` from the
-    `Server-Timing` header; absent on a memory-, disk- or prefetch-cache hit
-    (the cached headers describe the original load).
+    `Server-Timing` header; absent on a memory-, disk- or prefetch-cache hit,
+    and on a service-worker response from Cache Storage or the HTTP cache (or
+    of a source CDP did not name): those headers describe the original load.
+    A `desc` is cut at 200 characters.
 - **request findings** — `report.networkFindings` names why requests were late
   or slow; the summary prints them under `request findings`. Report-only, like
   the request detail.
@@ -130,11 +132,15 @@ Per **span** (one `perf.measure(name, action)` region):
   - `connectionQueued` — a request on an HTTP/1.x origin queued more than
     50 ms while, at some instant during the queue, at least 6 other requests to
     that origin held a connection at once (6 is Chromium's per-host connection
-    limit). Another request counts from the end of its own queue phase (from its
+    limit). The peak is used rather than the count when the queue ends: the
+    queue ends because a socket was just freed, so at that instant the count
+    reads 5 even when the pool was full; the cost is that a brief overlap of 6
+    during a long queue also fires. Another request counts from the end of its own queue phase (from its
     start when it has no CDP timing), so requests still queued themselves are not
     counted; cache hits are not counted; up to 5.
-  - `serverTime` — the slowest requests that sent `Server-Timing`, with their
-    wait time and entries; up to 5.
+  - `serverTime` — requests that sent `Server-Timing`, longest server wait
+    (`waitMs`) first, with their total and wait time and entries; requests
+    without CDP timing (no `waitMs`) follow, by total duration; up to 5.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):
@@ -975,8 +981,11 @@ Things that bite, learned from the accuracy probe:
   a connection at once at some point during the queue, so a route that delays
   one or two requests (or holds many of them together) is not reported, but a
   route that delays a request while 6+ others to its origin are being served
-  is. Read `connectionQueued` from a run without delaying
-  routes (fault injection) on that origin. Chromium also keeps separate
+  is. A request a route handler holds, hangs (chaosbringer's `hang` fault) or
+  fulfills itself has no CDP timing, so it counts as holding a connection from
+  its start until it ends, though it takes none: hung or held requests on the
+  origin can make a delayed request look pool-queued. Read `connectionQueued`
+  from a run without route-held, hung or delaying faults on that origin. Chromium also keeps separate
   connection pools per origin for credentialed and uncredentialed requests and
   per network isolation key (e.g. a cross-site iframe), while the finding counts
   every request to the origin, so it can over-count the requests competing for

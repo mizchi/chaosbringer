@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NetReq } from "./network";
-import { isBelowHigh, parseServerTiming, requestPhases } from "./request-detail";
+import { finalPriority, isBelowHigh, parseServerTiming, requestPhases } from "./request-detail";
 
 describe("parseServerTiming", () => {
   it("parses several entries, with and without dur / desc", () => {
@@ -62,6 +62,23 @@ describe("parseServerTiming", () => {
     expect(parseServerTiming({ "server-timing": 'db;desc="a\u009b31mb"' })).toEqual([{ name: "db", description: "a31mb" }]);
   });
 
+  it("keeps , and ; inside a quoted desc", () => {
+    expect(parseServerTiming({ "server-timing": 'db;desc="a, b", app' })).toEqual([{ name: "db", description: "a, b" }, { name: "app" }]);
+    expect(parseServerTiming({ "server-timing": 'db;desc="x;y";dur=3' })).toEqual([{ name: "db", description: "x;y", durationMs: 3 }]);
+    expect(parseServerTiming({ "server-timing": 'db;desc="say \\"hi\\", ok"' })).toEqual([{ name: "db", description: 'say "hi", ok' }]);
+  });
+
+  it("does not throw on an unterminated quoted desc", () => {
+    expect(() => parseServerTiming({ "server-timing": 'db;desc="a, b' })).not.toThrow();
+    expect(parseServerTiming({ "server-timing": 'db;desc="a, b' })[0]?.name).toBe("db");
+  });
+
+  it("caps desc at 200 characters and drops an entry whose name is longer", () => {
+    const [e] = parseServerTiming({ "server-timing": `db;desc="${"x".repeat(100_000)}"` });
+    expect(e?.description).toBe(`${"x".repeat(200)}…`);
+    expect(parseServerTiming({ "server-timing": `${"n".repeat(201)};dur=1, ok` })).toEqual([{ name: "ok" }]);
+  });
+
   it("keeps at most 16 entries", () => {
     const header = Array.from({ length: 20 }, (_, i) => `m${i};dur=${i}`).join(", ");
     expect(parseServerTiming({ "server-timing": header })).toEqual(
@@ -81,6 +98,15 @@ describe("requestPhases", () => {
       timing: { requestTime: 100, sendStart: 1, sendEnd: 1.5, receiveHeadersStart: -1, receiveHeadersEnd: 31.5 },
     };
     expect(requestPhases(r)?.waitMs).toBe(30);
+  });
+});
+
+describe("finalPriority", () => {
+  it("is the latest priority, falling back to the initial one", () => {
+    const base = { url: "http://a.test/", type: "Image", startMono: 0, startEpochMs: 0 };
+    expect(finalPriority({ ...base, initialPriority: "Low", priority: "High" })).toBe("High");
+    expect(finalPriority({ ...base, initialPriority: "Low" })).toBe("Low");
+    expect(finalPriority(base)).toBeUndefined();
   });
 });
 

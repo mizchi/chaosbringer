@@ -92,6 +92,7 @@ export class NetworkRecorder {
             fromDiskCache?: boolean;
             fromPrefetchCache?: boolean;
             fromServiceWorker?: boolean;
+            serviceWorkerResponseSource?: string;
             protocol?: string;
             connectionReused?: boolean;
             timing?: CdpResourceTiming;
@@ -118,11 +119,7 @@ export class NetworkRecorder {
           p.response.timing.requestTime >= r.startMono - 0.001
         )
           r.timing = p.response.timing;
-        // A cached response replays the original load's headers: its
-        // Server-Timing describes a server run this request did not cause.
-        const cachedHeaders =
-          this.servedFromMemory.has(r) || p.response?.fromDiskCache || p.response?.fromPrefetchCache;
-        if (!cachedHeaders) {
+        if (p.response && this.headersFromThisRun(r, p.response)) {
           const serverTiming = parseServerTiming(p.response?.headers);
           if (serverTiming.length > 0) r.serverTiming = serverTiming;
         }
@@ -181,6 +178,25 @@ export class NetworkRecorder {
   /** Every request so far, in the order they were first sent. */
   requests(): NetReq[] {
     return [...this.reqs.values()];
+  }
+
+  /**
+   * Whether a response's headers come from this run's server, so its
+   * Server-Timing describes this request. A memory-, disk- or prefetch-cache
+   * hit replays the original load's headers, and so does a service worker
+   * answering from Cache Storage or the HTTP cache (or from a source CDP did
+   * not name). This is not `fromCache`, which marks every response that
+   * skipped the network for the phase breakdown, service workers included.
+   */
+  private headersFromThisRun(
+    r: NetReq,
+    res: { fromDiskCache?: boolean; fromPrefetchCache?: boolean; fromServiceWorker?: boolean; serviceWorkerResponseSource?: string },
+  ): boolean {
+    if (this.servedFromMemory.has(r) || res.fromDiskCache || res.fromPrefetchCache) return false;
+    if (res.fromServiceWorker) {
+      return res.serviceWorkerResponseSource === "network" || res.serviceWorkerResponseSource === "fallback-code";
+    }
+    return true;
   }
 
   private find(scope: string, requestId: string): NetReq | undefined {
