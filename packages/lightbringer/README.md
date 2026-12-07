@@ -109,7 +109,9 @@ Per **span** (one `perf.measure(name, action)` region):
 - **request detail** (CDP) — each entry of a span's `network.requests[]` also
   carries, when CDP reported it (report-only: no budget, median or `regress`):
   - `timing` — `queueMs`, `dnsMs`, `connectMs`, `tlsMs`, `sendMs`, `waitMs`,
-    `downloadMs`, from `Response.timing`. A phase that did not happen is
+    `downloadMs`, from `Response.timing`. `queueMs` runs from the request's
+    start until DNS / connect / send began, so it includes queueing, stalling
+    and any proxy resolution (there is no proxy phase). A phase that did not happen is
     absent, never 0: CDP's `-1`, DNS / connect / TLS on a reused connection,
     and DNS / connect / TLS / send / wait on a cache hit or any service-worker
     response (even one the worker fetched from the network: the worker's own

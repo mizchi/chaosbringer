@@ -188,6 +188,18 @@ describe("NetworkRecorder: per-request detail", () => {
     expect(detailOf(r).timing).toEqual({ queueMs: 10.3, sendMs: 0.1, waitMs: 20, downloadMs: 49.1 });
   });
 
+  it("counts proxy resolution and the wait after it as queue (no proxy phase), up to DNS / connect / send", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", {
+      connectionReused: true,
+      timing: timing({ proxyStart: 0.1, proxyEnd: 2, dnsStart: NO, dnsEnd: NO, connectStart: NO, connectEnd: NO, sslStart: NO, sslEnd: NO, sendStart: 300, sendEnd: 300.1, receiveHeadersStart: 320.1, receiveHeadersEnd: 320.5 }),
+    }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 400, 1000));
+    // queue = (requestTime - start) 10 ms + sendStart 300
+    expect(detailOf(r).timing?.queueMs).toBe(310);
+  });
+
   it("omits a phase whose CDP timing is -1 on a fresh connection (cached DNS, plain HTTP)", () => {
     const r = new NetworkRecorder();
     r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));

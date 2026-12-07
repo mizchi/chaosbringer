@@ -209,6 +209,11 @@ describe("findings name the span a request started in", () => {
     expect(f?.serverTime?.[0]?.span).toBe("load");
   });
 
+  it("names the earlier span for a request that starts on a boundary two spans share", () => {
+    const onBoundary = { ...withWait("http://a.test/edge", 400, 300), startEpochMs: T0 + 5, endEpochMs: T0 + 405 };
+    expect(buildNetworkFindings([onBoundary], undefined, undefined, spans)?.serverTime?.[0]?.span).toBe("load");
+  });
+
   it("leaves span out for a request outside every span, or with no spans given", () => {
     const outside = { ...withWait("http://a.test/late", 400, 300), startEpochMs: T0 + 5000, endEpochMs: T0 + 5400 };
     expect(buildNetworkFindings([outside], undefined, undefined, spans)?.serverTime?.[0]).not.toHaveProperty("span");

@@ -95,7 +95,6 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
 export interface CdpResourceTiming {
   /** monotonic seconds; every other field is ms relative to it */
   requestTime: number;
-  proxyStart?: number;
   dnsStart?: number;
   dnsEnd?: number;
   connectStart?: number;
@@ -114,7 +113,7 @@ export interface CdpResourceTiming {
  * DNS / connect / TLS / send / server wait on a cache hit.
  */
 export interface RequestPhases {
-  /** request start until it got a connection (queueing + stalled) */
+  /** request start until DNS / connect / send began (queueing, stalled, and any proxy resolution) */
   queueMs?: number;
   dnsMs?: number;
   /** TCP connect, TLS excluded */
@@ -154,7 +153,8 @@ const timingBaseMs = (r: NetReq, t: CdpResourceTiming): number => (t.requestTime
 function queueEndOffsetMs(r: NetReq): number | undefined {
   const t = r.timing;
   if (!t) return undefined;
-  const firstNet = [t.proxyStart, t.dnsStart, t.connectStart, t.sendStart].find(ok);
+  // proxy resolution is not a phase of its own: it and any wait after it are queue
+  const firstNet = [t.dnsStart, t.connectStart, t.sendStart].find(ok);
   if (firstNet == null) return undefined;
   return Math.max(0, timingBaseMs(r, t) + firstNet);
 }
