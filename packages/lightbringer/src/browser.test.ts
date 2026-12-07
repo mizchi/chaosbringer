@@ -327,6 +327,53 @@ describe("browserCollector LoAF timings", () => {
   });
 });
 
+describe("browserCollector INP attribution", () => {
+  it("flattens longestScript into primitive fields and keeps the totals", () => {
+    const { win } = installObservers();
+    let onInp: ((m: unknown) => void) | undefined;
+    const noop = () => {};
+    win.webVitals = { onLCP: noop, onCLS: noop, onTTFB: noop, onFCP: noop, onINP: (cb) => { onInp = cb as (m: unknown) => void; } };
+    browserCollector({ frames: false });
+    onInp!({
+      name: "INP", value: 312, rating: "poor",
+      attribution: {
+        interactionTarget: "button#slow", inputDelay: 2, processingDuration: 290, presentationDelay: 20,
+        totalScriptDuration: 280, totalStyleAndLayoutDuration: 12, totalPaintDuration: 8, totalUnattributedDuration: 12,
+        longestScript: {
+          entry: { sourceURL: "http://x.test/slow-click.js", sourceFunctionName: "slowClickHandler", invoker: "BUTTON#slow.onclick", invokerType: "event-listener", duration: 285, window: {} },
+          subpart: "processing-duration",
+          intersectingDuration: 280,
+        },
+        longAnimationFrameEntries: [{}],
+      },
+    });
+    const a = win.__perf!.drain!().vitals.INP.attribution!;
+    expect(a).toMatchObject({
+      totalScriptDuration: 280, totalStyleAndLayoutDuration: 12, totalPaintDuration: 8, totalUnattributedDuration: 12,
+      longestScriptSource: "http://x.test/slow-click.js",
+      longestScriptFunction: "slowClickHandler",
+      longestScriptInvoker: "BUTTON#slow.onclick",
+      longestScriptInvokerType: "event-listener",
+      longestScriptDuration: 285,
+      longestScriptIntersectingDuration: 280,
+      longestScriptSubpart: "processing-duration",
+    });
+    expect("longestScript" in a).toBe(false);
+    expect(Object.values(a).every((v) => ["string", "number", "boolean"].includes(typeof v))).toBe(true);
+  });
+
+  it("adds no longestScript* field when web-vitals reported none", () => {
+    const { win } = installObservers();
+    let onInp: ((m: unknown) => void) | undefined;
+    const noop = () => {};
+    win.webVitals = { onLCP: noop, onCLS: noop, onTTFB: noop, onFCP: noop, onINP: (cb) => { onInp = cb as (m: unknown) => void; } };
+    browserCollector({ frames: false });
+    onInp!({ name: "INP", value: 40, rating: "good", attribution: { inputDelay: 1, longestScript: undefined } });
+    const a = win.__perf!.drain!().vitals.INP.attribution!;
+    expect(Object.keys(a).some((k) => k.startsWith("longestScript"))).toBe(false);
+  });
+});
+
 describe("browserCollector detach / attach", () => {
   it("a detached store keeps its records for the next drain instead of emitting them", () => {
     const sent: Payload[] = [];

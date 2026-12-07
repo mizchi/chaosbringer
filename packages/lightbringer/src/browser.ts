@@ -552,6 +552,22 @@ export function browserCollector(opts?: CollectorOptions) {
           const t = typeof v;
           if (t === "string" || t === "number" || t === "boolean") attribution[k] = v;
         }
+        // web-vitals' INP longestScript holds a PerformanceScriptTiming (and
+        // through it a Window): copy the parts the report keeps as primitives.
+        const ls = (src as { longestScript?: unknown }).longestScript;
+        if (ls && typeof ls === "object") {
+          const l = ls as { entry?: Record<string, unknown>; subpart?: unknown; intersectingDuration?: unknown };
+          const se = l.entry && typeof l.entry === "object" ? l.entry : {};
+          const s = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
+          const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+          attribution.longestScriptSource = s(se.sourceURL);
+          attribution.longestScriptFunction = s(se.sourceFunctionName);
+          attribution.longestScriptInvoker = s(se.invoker);
+          attribution.longestScriptInvokerType = s(se.invokerType);
+          attribution.longestScriptDuration = n(se.duration);
+          attribution.longestScriptIntersectingDuration = n(l.intersectingDuration);
+          attribution.longestScriptSubpart = s(l.subpart);
+        }
       }
       out[name] = { name: m.name, value: m.value, rating: m.rating, attribution };
     }
