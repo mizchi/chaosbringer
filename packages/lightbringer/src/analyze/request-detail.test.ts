@@ -83,6 +83,11 @@ describe("parseServerTiming", () => {
     expect(parseServerTiming({ "server-timing": `${"n".repeat(201)};dur=1, ok` })).toEqual([{ name: "ok" }]);
   });
 
+  it("does not split a surrogate pair when it caps desc", () => {
+    const [e] = parseServerTiming({ "server-timing": `db;desc="${"a".repeat(199)}\u{1F600}tail"` });
+    expect(e?.description).toBe(`${"a".repeat(199)}…`);
+  });
+
   it("keeps at most 16 entries", () => {
     const header = Array.from({ length: 20 }, (_, i) => `m${i};dur=${i}`).join(", ");
     expect(parseServerTiming({ "server-timing": header })).toEqual(

@@ -86,7 +86,7 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
     } else if (key === "desc" && e.description === undefined) {
       // server-controlled text the summary prints: nothing that moves or reorders the line
       const desc = val.replace(CONTROL_CHARS, "");
-      e.description = desc.length > SERVER_TIMING_TEXT_MAX ? `${desc.slice(0, SERVER_TIMING_TEXT_MAX)}…` : desc;
+      e.description = desc.length > SERVER_TIMING_TEXT_MAX ? `${capText(desc)}…` : desc;
     }
   }
   return e;
@@ -160,6 +160,12 @@ const ok = (n: number | undefined): n is number => n != null && n >= 0;
 const timingBaseMs = (r: NetReq, t: CdpResourceTiming): number => (t.requestTime - r.startMono) * 1000;
 
 /** ms from the request's start until it left the queue (got a connection). */
+/** The first SERVER_TIMING_TEXT_MAX UTF-16 units, one fewer when the cut would split a surrogate pair. */
+function capText(s: string): string {
+  const high = /[\uD800-\uDBFF]/.test(s[SERVER_TIMING_TEXT_MAX - 1] ?? "");
+  return s.slice(0, high ? SERVER_TIMING_TEXT_MAX - 1 : SERVER_TIMING_TEXT_MAX);
+}
+
 function queueEndOffsetMs(r: NetReq): number | undefined {
   const t = r.timing;
   if (!t) return undefined;
