@@ -48,6 +48,8 @@ Per **span** (one `perf.measure(name, action)` region):
   **render delay**) so you can see whether it's server-, resource-, or render-bound,
   and `report.renderBlocking` lists the `<head>` stylesheets / parser-blocking
   scripts standing between navigation and first paint.
+
+  `vitals.LCP.attribution.target` names the LCP element.
 - **network** (CDP) — request count, transferred KB, `busyMs` (union of request
   intervals = how long the network was actually busy), and `waves` (approximate
   serial-dependency depth of the waterfall), and how many requests were served
@@ -149,8 +151,6 @@ Per **span** (one `perf.measure(name, action)` region):
     `totalUnattributedDuration`;
   - `longestScriptSource` / `Function` / `Invoker` / `InvokerType` /
     `Duration` / `IntersectingDuration` / `Subpart`.
-
-  `vitals.LCP.attribution.target` names the LCP element.
 - **frames** (animation smoothness) — a rAF probe records frame cadence, so each
   span reports effective fps, dropped frames (gaps ≥ one 60 Hz frame), and the
   worst hitch (`longestFrameMs`). The render metrics say how much paint/GPU work;
