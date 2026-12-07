@@ -1,0 +1,140 @@
+// Network findings from per-request CDP detail: why a request was scheduled
+// late or where its server time went. Pure: reads NetReq records.
+import { round } from "./util";
+import type { NetReq } from "./network";
+import { isBelowHigh, queuedInterval, requestPhases, type ServerTimingEntry } from "./request-detail";
+
+/** A queue longer than this (ms) on an HTTP/1.x origin is a finding candidate. */
+export const QUEUE_FINDING_MS = 50;
+/** Chromium's per-host connection limit for HTTP/1.x. */
+export const HTTP1_CONNECTIONS_PER_HOST = 6;
+/** Entries kept per list finding. */
+const FINDINGS_LIMIT = 5;
+
+/** (a) The LCP image was requested below High priority. */
+export interface LowPriorityLcp {
+  /** the request's (last-hop) URL */
+  url: string;
+  /** the chain's first `requestWillBeSent` initialPriority */
+  initialPriority: string;
+  /** after any `resourceChangedPriority` */
+  finalPriority: string;
+}
+
+/** (b) A request that waited for a connection behind HTTP/1.x's per-host limit. */
+export interface QueuedRequest {
+  url: string;
+  origin: string;
+  protocol: string;
+  queueMs: number;
+  /** most other requests to the origin in flight at once during the queue */
+  inFlight: number;
+}
+
+/** (c) A slow request's server time, split by its `Server-Timing`. */
+export interface ServerTimeSplit {
+  url: string;
+  durationMs: number;
+  /** request sent until first header byte, when CDP timing is known */
+  waitMs?: number;
+  serverTiming: ServerTimingEntry[];
+}
+
+export interface NetworkFindings {
+  lcpLowPriority?: LowPriorityLcp;
+  /** longest queue first, at most 5 */
+  connectionQueued?: QueuedRequest[];
+  /** slowest first, at most 5, over requests that carried Server-Timing */
+  serverTime?: ServerTimeSplit[];
+}
+
+/** The run's findings; undefined when there are none (the report then has no key). */
+export function buildNetworkFindings(reqs: NetReq[], lcpUrl: string | undefined): NetworkFindings | undefined {
+  const lcp = lowPriorityLcp(reqs, lcpUrl);
+  const queued = connectionQueued(reqs);
+  const server = serverTime(reqs);
+  if (!lcp && queued.length === 0 && server.length === 0) return undefined;
+  return {
+    ...(lcp ? { lcpLowPriority: lcp } : {}),
+    ...(queued.length > 0 ? { connectionQueued: queued } : {}),
+    ...(server.length > 0 ? { serverTime: server } : {}),
+  };
+}
+
+function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriorityLcp | undefined {
+  if (!lcpUrl) return undefined;
+  // the LCP url is the LAST document's; the latest request for it is that document's
+  const r = reqs.findLast((q) => q.url === lcpUrl || q.firstUrl === lcpUrl);
+  if (!r?.initialPriority || !isBelowHigh(r.initialPriority)) return undefined;
+  return { url: r.url, initialPriority: r.initialPriority, finalPriority: r.priority ?? r.initialPriority };
+}
+
+const isHttp1 = (protocol: string | undefined) => protocol != null && /^http\/1(\.[01])?$/i.test(protocol);
+
+function connectionQueued(reqs: NetReq[]): QueuedRequest[] {
+  const origins = new Map<NetReq, string | undefined>();
+  const originOf = (r: NetReq) => {
+    if (!origins.has(r)) {
+      let o: string | undefined;
+      try {
+        o = new URL(r.url).origin;
+      } catch {
+        o = undefined;
+      }
+      origins.set(r, o);
+    }
+    return origins.get(r);
+  };
+  const out: QueuedRequest[] = [];
+  for (const r of reqs) {
+    if (!isHttp1(r.protocol)) continue;
+    const q = queuedInterval(r); // undefined without response.timing: skipped
+    if (!q || q[1] - q[0] <= QUEUE_FINDING_MS) continue;
+    const origin = originOf(r);
+    if (!origin || origin === "null") continue;
+    const others: Array<[number, number]> = [];
+    for (const o of reqs) {
+      if (o === r || originOf(o) !== origin) continue;
+      others.push([o.startEpochMs, o.endEpochMs ?? o.failedEpochMs ?? Infinity]);
+    }
+    const inFlight = peakOverlap(q, others);
+    if (inFlight < HTTP1_CONNECTIONS_PER_HOST) continue;
+    out.push({ url: r.url, origin, protocol: r.protocol!, queueMs: round(q[1] - q[0]), inFlight });
+  }
+  return out.sort((a, b) => b.queueMs - a.queueMs).slice(0, FINDINGS_LIMIT);
+}
+
+/** The most of `intervals` running at once inside `[from, to]`. */
+export function peakOverlap([from, to]: [number, number], intervals: Array<[number, number]>): number {
+  const edges: Array<[number, number]> = [];
+  for (const [s, e] of intervals) {
+    const a = Math.max(s, from);
+    const b = Math.min(e, to);
+    if (b <= a) continue;
+    edges.push([a, 1], [b, -1]);
+  }
+  // at the same instant an end comes before a start
+  edges.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  let running = 0;
+  let peak = 0;
+  for (const [, d] of edges) {
+    running += d;
+    peak = Math.max(peak, running);
+  }
+  return peak;
+}
+
+function serverTime(reqs: NetReq[]): ServerTimeSplit[] {
+  const out: ServerTimeSplit[] = [];
+  for (const r of reqs) {
+    if (!r.serverTiming?.length || r.endEpochMs == null) continue;
+    const waitMs = requestPhases(r)?.waitMs;
+    out.push({
+      url: r.url,
+      durationMs: round(r.endEpochMs - r.startEpochMs),
+      ...(waitMs != null ? { waitMs } : {}),
+      serverTiming: r.serverTiming,
+    });
+  }
+  return out.sort((a, b) => b.durationMs - a.durationMs).slice(0, FINDINGS_LIMIT);
+}

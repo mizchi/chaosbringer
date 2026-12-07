@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { NetworkRecorder, PAGE_SCOPE } from "../capture";
+import type { NetReq } from "./network";
+import { buildNetworkFindings, peakOverlap } from "./request-findings";
+
+const T0 = 1_700_000_000_000;
+const req = (over: Partial<NetReq> & { url: string }): NetReq => ({
+  type: "Fetch",
+  startMono: 0,
+  startEpochMs: T0,
+  endEpochMs: T0 + 500,
+  ...over,
+});
+/** a request whose CDP timing puts `queueMs` between its start (T0+10) and its send */
+const queued = (url: string, queueMs: number, protocol = "http/1.1"): NetReq =>
+  req({
+    url,
+    protocol,
+    startEpochMs: T0 + 10,
+    endEpochMs: T0 + 10 + queueMs + 50,
+    timing: {
+      requestTime: 0, dnsStart: -1, dnsEnd: -1, connectStart: -1, connectEnd: -1, sslStart: -1, sslEnd: -1,
+      sendStart: queueMs, sendEnd: queueMs + 0.1, receiveHeadersEnd: queueMs + 40,
+    },
+  });
+/** n requests to `origin` in flight over [T0, T0+400] */
+const parallel = (origin: string, n: number, protocol = "http/1.1"): NetReq[] =>
+  Array.from({ length: n }, (_, i) => req({ url: `${origin}/p/${i}`, protocol, startEpochMs: T0, endEpochMs: T0 + 400 }));
+
+describe("peakOverlap", () => {
+  it("counts the most intervals running at once inside the window", () => {
+    expect(peakOverlap([0, 100], [[0, 50], [10, 60], [55, 100]])).toBe(2);
+    expect(peakOverlap([0, 100], [[0, 50], [50, 100]])).toBe(1); // an end before a start at the same instant
+    expect(peakOverlap([0, 100], [[200, 300]])).toBe(0);
+  });
+});
+
+describe("finding (a): LCP image requested below High", () => {
+  const HERO = "http://a.test/hero.jpg";
+
+  it("fires for a Low initial priority", () => {
+    const f = buildNetworkFindings([req({ url: HERO, type: "Image", initialPriority: "Low", priority: "Low" })], HERO);
+    expect(f?.lcpLowPriority).toEqual({ url: HERO, initialPriority: "Low", finalPriority: "Low" });
+  });
+
+  it("still fires when resourceChangedPriority later raises it Low -> High", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", { requestId: "1", request: { url: HERO, initialPriority: "Low" }, type: "Image", timestamp: 100, wallTime: 1_700_000_000 });
+    r.handle(PAGE_SCOPE, "Network.resourceChangedPriority", { requestId: "1", newPriority: "High", timestamp: 100.01 });
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", { requestId: "1", timestamp: 100.2, encodedDataLength: 9 });
+    expect(buildNetworkFindings(r.requests(), HERO)?.lcpLowPriority).toEqual({ url: HERO, initialPriority: "Low", finalPriority: "High" });
+  });
+
+  it("matches a redirected LCP image by its first-hop URL, with the first hop's priority", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", { requestId: "1", request: { url: HERO, initialPriority: "Low" }, type: "Image", timestamp: 100, wallTime: 1_700_000_000 });
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", { requestId: "1", request: { url: "http://cdn.a.test/hero.jpg", initialPriority: "High" }, type: "Image", timestamp: 100.01, wallTime: 1_700_000_000.01, redirectResponse: { status: 302 } });
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", { requestId: "1", timestamp: 100.2, encodedDataLength: 9 });
+    expect(buildNetworkFindings(r.requests(), HERO)?.lcpLowPriority).toEqual({
+      url: "http://cdn.a.test/hero.jpg",
+      initialPriority: "Low",
+      finalPriority: "High",
+    });
+  });
+
+  it("does not fire for a High initial priority, an unmatched URL, or no LCP url", () => {
+    expect(buildNetworkFindings([req({ url: HERO, type: "Image", initialPriority: "High", priority: "High" })], HERO)).toBeUndefined();
+    expect(buildNetworkFindings([req({ url: HERO, type: "Image", initialPriority: "Low" })], "http://a.test/other.jpg")).toBeUndefined();
+    expect(buildNetworkFindings([req({ url: HERO, type: "Image", initialPriority: "Low" })], undefined)).toBeUndefined();
+  });
+
+  it("reads the latest request for the LCP url (the last document's)", () => {
+    const reqs = [
+      req({ url: HERO, type: "Image", initialPriority: "High", priority: "High" }),
+      req({ url: HERO, type: "Image", initialPriority: "Low", priority: "Low" }),
+    ];
+    expect(buildNetworkFindings(reqs, HERO)?.lcpLowPriority?.initialPriority).toBe("Low");
+  });
+});
+
+describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () => {
+  it("fires with 6+ in-flight requests to an HTTP/1.1 origin", () => {
+    const f = buildNetworkFindings([...parallel("http://a.test", 6), queued("http://a.test/q", 300)], undefined);
+    expect(f?.connectionQueued).toEqual([
+      { url: "http://a.test/q", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 },
+    ]);
+  });
+
+  it("does not fire for HTTP/2 queueing", () => {
+    expect(buildNetworkFindings([...parallel("http://a.test", 6, "h2"), queued("http://a.test/q", 300, "h2")], undefined)).toBeUndefined();
+  });
+
+  it("does not fire for a route-delayed continue() on HTTP/1.1 with 1-2 parallel requests", () => {
+    // page.route holds the request before it is sent: CDP shows it as a long queue
+    for (const n of [1, 2]) {
+      expect(buildNetworkFindings([...parallel("http://a.test", n), queued("http://a.test/held", 300)], undefined)).toBeUndefined();
+    }
+  });
+
+  it("does not fire for 3-5 parallel localhost requests under the limit", () => {
+    for (const n of [3, 4, 5]) {
+      expect(buildNetworkFindings([...parallel("http://localhost:4173", n), queued("http://localhost:4173/q", 300)], undefined)).toBeUndefined();
+    }
+  });
+
+  it("skips a request with no response.timing, and does not count other origins or sequential requests", () => {
+    expect(buildNetworkFindings([...parallel("http://a.test", 6), req({ url: "http://a.test/q", protocol: "http/1.1" })], undefined)).toBeUndefined();
+    expect(buildNetworkFindings([...parallel("http://b.test", 6), queued("http://a.test/q", 300)], undefined)).toBeUndefined();
+    const sequential = Array.from({ length: 6 }, (_, i) =>
+      req({ url: `http://a.test/s/${i}`, protocol: "http/1.1", startEpochMs: T0 + 10 + i * 50, endEpochMs: T0 + 10 + i * 50 + 40 }),
+    );
+    expect(buildNetworkFindings([...sequential, queued("http://a.test/q", 300)], undefined)).toBeUndefined();
+  });
+
+  it("does not fire at or under the queue threshold", () => {
+    expect(buildNetworkFindings([...parallel("http://a.test", 6), queued("http://a.test/q", 50)], undefined)).toBeUndefined();
+  });
+});
+
+describe("finding (c): slowest requests' server time split by Server-Timing", () => {
+  it("is produced when Server-Timing is present", () => {
+    const api = req({
+      url: "http://a.test/api",
+      serverTiming: [{ name: "db", durationMs: 120, description: "query" }, { name: "render", durationMs: 30 }],
+      timing: { requestTime: 0, sendStart: 1, sendEnd: 1.5, receiveHeadersStart: 181.5, receiveHeadersEnd: 182 },
+    });
+    expect(buildNetworkFindings([api, req({ url: "http://a.test/other" })], undefined)?.serverTime).toEqual([
+      { url: "http://a.test/api", durationMs: 500, waitMs: 180, serverTiming: api.serverTiming },
+    ]);
+  });
+
+  it("is absent when no response carried Server-Timing", () => {
+    expect(buildNetworkFindings([req({ url: "http://a.test/api" })], undefined)).toBeUndefined();
+  });
+});

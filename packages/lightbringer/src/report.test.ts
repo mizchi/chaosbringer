@@ -322,3 +322,19 @@ describe("a report with no request detail (pre-#240 shape)", () => {
     `);
   });
 });
+
+describe("buildReport's networkFindings", () => {
+  it("carries the findings of the run's requests, matched against the LCP attribution url", () => {
+    const reqs = oldShapeReqs();
+    reqs[1] = { ...reqs[1]!, initialPriority: "Low", priority: "High" };
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], reqs);
+    expect(report.networkFindings).toEqual({
+      lcpLowPriority: { url: "http://x.test/hero.jpg", initialPriority: "Low", finalPriority: "High" },
+    });
+  });
+
+  it("is absent when nothing was found", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    expect(report).not.toHaveProperty("networkFindings");
+  });
+});

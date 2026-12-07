@@ -13,6 +13,7 @@ import {
   type TraceEvent,
 } from "./analyze/render";
 import { buildSpanLayoutShift } from "./analyze/layout-shift";
+import { buildNetworkFindings } from "./analyze/request-findings";
 import { buildTrends } from "./analyze/memory";
 import type { CoverageReport } from "./analyze/coverage";
 import {
@@ -155,6 +156,8 @@ export function buildReport(
   const docs = entries.documents;
   const last = docs[docs.length - 1];
   const vitals = toVitalSamples(last?.vitals ?? {});
+  const lcpUrl = vitals.LCP?.attribution.url;
+  const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined);
 
   const { longTasks, loaf } = entries;
   const documentStarts = entries.documents.map((d) => d.timeOrigin);
@@ -190,6 +193,7 @@ export function buildReport(
     spans: spanReports,
     appSpans,
     network: buildGlobalNetwork(reqs, firstPartyDomain),
+    ...(networkFindings ? { networkFindings } : {}),
     ...(trends.length ? { trends } : {}),
     ...(docs.length > 1
       ? {

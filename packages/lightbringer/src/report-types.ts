@@ -11,6 +11,7 @@ import type {
   SpanInteraction,
   SpanFrames,
 } from "./analyze/vitals";
+import type { NetworkFindings } from "./analyze/request-findings";
 
 // ---------------------------------------------------------------------------
 // Report types (the contract layer). The per-domain fragment types
@@ -129,6 +130,13 @@ export interface PerfReport {
   appSpans: AppSpanReport[];
   /** scenario-wide network total */
   network: NetworkReport;
+  /**
+   * Why requests were slow or late, from per-request CDP detail: the LCP image
+   * requested below High priority, requests queued behind HTTP/1.x's per-host
+   * connection limit, and the slowest requests' Server-Timing split. Absent
+   * when none applies. Report-only: no budget, median or regress.
+   */
+  networkFindings?: NetworkFindings;
   /** page CSS/DOM capacity — the "why is style recalc expensive" denominator */
   css?: CssProfile;
   /** JS/CSS coverage across the scenario (PERF_COV=1) — chunk usage / dead code */
