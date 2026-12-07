@@ -102,6 +102,8 @@ export type {
   SpanRender,
   SpanMemory,
   SpanInteraction,
+  InteractionScript,
+  InteractionBreakdown,
   SpanFrames,
   SpanLayoutShift,
   SpanLayoutShiftSource,

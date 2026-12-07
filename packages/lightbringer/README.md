@@ -124,8 +124,9 @@ Per **span** (one `perf.measure(name, action)` region):
   toggle whose 80 ms is almost all presentation = the repaint after it, not the
   handler). `interactionMs` is budgetable.
   When long animation frames overlap the worst interaction, it also carries
-  the two fields below; both are absent otherwise. Both are report-only: no
-  budget, no median, no regress.
+  `breakdown`, and `scripts` when one of those frames ran a script in the
+  interaction's window. Both are absent when no frame overlaps. Both are
+  report-only: no budget, no median, no regress.
   - `interaction.scripts`: the top 5 scripts of the long animation frames
     overlapping `[start, min(processingEnd, start + duration)]`, counted from
     the interaction's start on (a script after processingEnd still counts, as
@@ -146,7 +147,9 @@ Per **span** (one `perf.measure(name, action)` region):
   Details of the join:
   - processing bounds are widened over the events that started inside the
     span and were presented within 8 ms of the worst one (as web-vitals does,
-    without the inside-the-span condition);
+    without the inside-the-span condition). Only interaction events
+    (`interactionId > 0`) count, since the collector keeps no others, so a
+    non-interaction event in the same frame does not widen them;
   - a frame with no render phase adds no frame-level style + layout;
   - paint is clamped at 0 and `unattributedMs` is the remainder, so it can be
     negative;

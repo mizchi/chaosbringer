@@ -129,6 +129,8 @@ export function buildSpanInteraction(
   // on a click the worst entry is pointerdown/pointerup, not the click (Ruling R3).
   // Unlike web-vitals, the group is anchored at the worst entry rather than built up
   // in dispatch order; the two differ only when a frame's events spread > 8 ms.
+  // Also unlike web-vitals, only interactionId > 0 entries reach here (the collector
+  // drops the rest), so non-interaction events in the same frame are not grouped.
   const renderEnd = worst.epochStart + worst.duration;
   const group = inWindow.filter((e) => Math.abs(e.epochStart + e.duration - renderEnd) <= 8);
   const epochOf = (e: EpochEvent, t: number) => e.epochStart + (t - e.start);
