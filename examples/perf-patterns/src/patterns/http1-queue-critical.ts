@@ -78,8 +78,8 @@ export default definePattern({
     // The price is the largest text on the first screen, so LCP is when it paints.
     metric: "page.vitals.LCP.value",
     direction: "lower",
-    // slow: the price waits for a connection until the first thumbnails finish, ~360 ms;
-    // fixed: script, then price, ~120 ms.
+    // slow: the price waits in the queue behind the thumbnails, ~750 ms measured
+    // (`pnpm report`); fixed: script, then price, ~140 ms.
     minImprovement: { ratio: 2, absolute: 150 },
   },
 });
