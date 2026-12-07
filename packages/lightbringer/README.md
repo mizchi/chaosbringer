@@ -122,7 +122,8 @@ Per **span** (one `perf.measure(name, action)` region):
   toggle whose 80 ms is almost all presentation = the repaint after it, not the
   handler). `interactionMs` is budgetable.
   When long animation frames overlap the worst interaction, it also carries
-  (both absent otherwise; report-only: no budget, no median, no regress):
+  the two fields below; both are absent otherwise. Both are report-only: no
+  budget, no median, no regress.
   - `interaction.scripts`: the top 5 scripts that ran in its window
     (`[start, min(processingEnd, start + duration)]`), longest in-window time
     first; the first is the culprit. Each has `source`, `function`, `invoker`,
