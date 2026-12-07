@@ -21,7 +21,15 @@ export interface EpochLoafScriptTiming {
   kept?: number;
 }
 
-/** One interaction on the epoch clock (from its worst Event Timing entry). */
+/**
+ * One interaction on the epoch clock, as buildSpanInteraction builds it.
+ * epochStart / duration: the worst Event Timing entry's.
+ * epochProcessingStart / epochProcessingEnd: the earliest processingStart and the latest
+ * processingEnd over every entry whose render time (start + duration) is within 8 ms of
+ * the worst entry's: its render-time group, anchored at the worst entry. Not the worst
+ * entry's own bounds: on a click that entry is pointerdown/pointerup, whose processing
+ * does not cover the click handler.
+ */
 export interface InteractionTiming {
   epochStart: number;
   duration: number;
