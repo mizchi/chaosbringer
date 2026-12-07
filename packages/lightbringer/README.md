@@ -149,7 +149,7 @@ Per **span** (one `perf.measure(name, action)` region):
     span and were presented within 8 ms of the worst one (as web-vitals does,
     without the inside-the-span condition). Only interaction events
     (`interactionId > 0`) count, since the collector keeps no others, so a
-    non-interaction event in the same frame does not widen them;
+    non-interaction event in the same frame does not widen the bounds;
   - a frame with no render phase adds no frame-level style + layout;
   - paint is clamped at 0 and `unattributedMs` is the remainder, so it can be
     negative;
