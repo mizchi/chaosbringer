@@ -121,6 +121,29 @@ Per **span** (one `perf.measure(name, action)` region):
   one page-global worst INP; this tells you which step was janky and why (e.g. a
   toggle whose 80 ms is almost all presentation = the repaint after it, not the
   handler). `interactionMs` is budgetable.
+  When long animation frames overlap the worst interaction, it also carries
+  (both absent otherwise; report-only: no budget, no median, no regress):
+  - `interaction.scripts`: the top 5 scripts that ran in its window
+    (`[start, min(processingEnd, start + duration)]`), longest in-window time
+    first; the first is the culprit. Each has `source`, `function`, `invoker`,
+    `invokerType`, `intersectingMs` (in-window time), `forcedLayoutMs` (its
+    forced style + layout in the window), `pauseMs` and `subpart`
+    (`input-delay` / `processing-duration` / `presentation-delay`). A script
+    outside its frame's 5 longest is counted and listed without the four names.
+  - `interaction.breakdown`: `scriptMs` / `styleAndLayoutMs` / `paintMs` /
+    `unattributedMs`, split as web-vitals 6.2.3 splits INP. Forced layout is
+    counted in `styleAndLayoutMs`, not in `scriptMs`.
+
+  Details of the join: processing bounds are widened over the events presented
+  within 8 ms of the worst one (as web-vitals does); a frame with no render
+  phase adds no frame-level style + layout; paint is clamped at 0 and
+  `unattributedMs` is the remainder, so it can be negative. LoAF only reports
+  frames over 50 ms and scripts over 5 ms, so a short interaction may have no
+  `scripts` or `breakdown`. The page-level `vitals.INP.attribution` keeps
+  `totalScriptDuration`, `totalStyleAndLayoutDuration`, `totalPaintDuration`,
+  `totalUnattributedDuration` and `longestScriptSource` / `Function` /
+  `Invoker` / `InvokerType` / `Duration` / `IntersectingDuration` / `Subpart`,
+  and `vitals.LCP.attribution.target` names the LCP element.
 - **frames** (animation smoothness) — a rAF probe records frame cadence, so each
   span reports effective fps, dropped frames (gaps ≥ one 60 Hz frame), and the
   worst hitch (`longestFrameMs`). The render metrics say how much paint/GPU work;
@@ -859,6 +882,7 @@ import {
   buildTrends, // repeated-step memory series → leak verdict
   buildCoverage, // V8/CSS coverage entries → used % per chunk (innermost-range)
   buildSpanInteraction, // Event Timing → per-step INP (input / processing / present)
+  attributeInteraction, // LoAF frames → the scripts and time split behind that interaction
   buildSpanFrames, // rAF timestamps → dropped frames / fps
   registrableDomain,
   isThirdParty,
