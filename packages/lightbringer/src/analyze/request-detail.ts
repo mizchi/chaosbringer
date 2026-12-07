@@ -121,8 +121,13 @@ export interface RequestPhases {
    */
   queueMs?: number;
   dnsMs?: number;
-  /** TCP connect, TLS excluded */
+  /**
+   * TCP connect, TLS excluded. When TLS starts with the connection (as
+   * reported for QUIC / h3) there is no separate connect phase: this is
+   * absent and `tlsMs` holds the whole handshake.
+   */
   connectMs?: number;
+  /** TLS handshake; the whole handshake when TLS starts with the connection (QUIC / h3) */
   tlsMs?: number;
   sendMs?: number;
   /** request sent until the first response header byte (server time + RTT) */
@@ -179,7 +184,8 @@ export function requestPhases(r: NetReq): RequestPhases | undefined {
   const cache = r.fromCache === true;
   const fresh = !cache && !r.connectionReused;
   if (fresh && ok(t.dnsStart) && ok(t.dnsEnd)) out.dnsMs = round(t.dnsEnd - t.dnsStart);
-  if (fresh && ok(t.connectStart) && ok(t.connectEnd))
+  const tlsWithConnect = ok(t.sslStart) && t.sslStart === t.connectStart;
+  if (fresh && ok(t.connectStart) && ok(t.connectEnd) && !tlsWithConnect)
     out.connectMs = round((ok(t.sslStart) ? t.sslStart : t.connectEnd) - t.connectStart);
   if (fresh && ok(t.sslStart) && ok(t.sslEnd)) out.tlsMs = round(t.sslEnd - t.sslStart);
   if (!cache && ok(t.sendStart) && ok(t.sendEnd)) out.sendMs = round(t.sendEnd - t.sendStart);

@@ -200,6 +200,19 @@ describe("NetworkRecorder: per-request detail", () => {
     expect(detailOf(r).timing?.queueMs).toBe(310);
   });
 
+  it("omits connect when TLS starts with the connection (as reported for QUIC), keeping the handshake in TLS", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", {
+      protocol: "h3",
+      timing: timing({ dnsStart: NO, dnsEnd: NO, connectStart: 2, sslStart: 2, sslEnd: 10, connectEnd: 10, sendStart: 10.1, sendEnd: 10.2, receiveHeadersStart: 30, receiveHeadersEnd: 30.5 }),
+    }));
+    r.handle(PAGE_SCOPE, "Network.loadingFinished", finished("1", 80, 1000));
+    const t = detailOf(r).timing;
+    expect(t).not.toHaveProperty("connectMs");
+    expect(t?.tlsMs).toBe(8);
+  });
+
   it("omits a phase whose CDP timing is -1 on a fresh connection (cached DNS, plain HTTP)", () => {
     const r = new NetworkRecorder();
     r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Image"));

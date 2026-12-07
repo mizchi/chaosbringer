@@ -116,7 +116,10 @@ Per **span** (one `perf.measure(name, action)` region):
     and DNS / connect / TLS / send / wait on a cache hit or any service-worker
     response (even one the worker fetched from the network: the worker's own
     fetch is not recorded). On a service-worker response `queueMs`, when
-    present, may also include worker startup and fetch-event dispatch.
+    present, may also include worker startup and fetch-event dispatch. When
+    TLS starts with the connection (as reported for QUIC / h3), there is no
+    separate connect phase: `connectMs` is absent and `tlsMs` holds the whole
+    handshake.
   - `protocol` — `http/1.1`, `h2`, `h3`.
   - `priority` — `initial`, the chain's first-hop `initialPriority`, and
     `final`, after any `resourceChangedPriority`.
