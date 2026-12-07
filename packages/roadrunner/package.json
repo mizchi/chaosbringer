@@ -1,0 +1,65 @@
+{
+  "name": "@mizchi/roadrunner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hold a browser and drive it: one small contract (session, browser and page handles, capabilities) behind Playwright and CDP adapters.",
+  "license": "MIT",
+  "author": "mizchi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mizchi/chaosbringer.git",
+    "directory": "packages/roadrunner"
+  },
+  "homepage": "https://github.com/mizchi/chaosbringer/tree/main/packages/roadrunner#readme",
+  "bugs": {
+    "url": "https://github.com/mizchi/chaosbringer/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./playwright": {
+      "types": "./dist/playwright/index.d.ts",
+      "import": "./dist/playwright/index.js"
+    },
+    "./cdp": {
+      "types": "./dist/cdp/index.d.ts",
+      "import": "./dist/cdp/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
+    "test": "vp test run",
+    "lint": "vp lint src test",
+    "lint:nul": "node ../chaosbringer/scripts/check-no-nul.mjs src test"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map"
+  ],
+  "keywords": [
+    "browser",
+    "playwright",
+    "cdp",
+    "automation",
+    "testing"
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "typescript": "^7.0.2",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}

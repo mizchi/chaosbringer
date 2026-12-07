@@ -1,0 +1,30 @@
+id: roadrunner-no-consumer-import
+language: TypeScript
+severity: error
+message: roadrunner must not import chaosbringer or lightbringer. The dependency direction is roadrunner <- lightbringer <- chaosbringer; move the shared piece into roadrunner instead.
+note: Matches bare specifiers (chaosbringer, lightbringer/core) and relative paths into those packages (../../chaosbringer/src/...).
+rule:
+  any:
+    - kind: import_statement
+      has:
+        stopBy: end
+        kind: string
+        regex: "^['\"](?:.*/)?(?:chaosbringer|lightbringer)(?:['\"/])"
+    - kind: export_statement
+      has:
+        field: source
+        regex: "^['\"](?:.*/)?(?:chaosbringer|lightbringer)(?:['\"/])"
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            any:
+              - kind: import
+              - regex: "^require$"
+        - has:
+            field: arguments
+            has:
+              any:
+                - kind: string
+                - kind: template_string
+              regex: "^[`'\"](?:.*/)?(?:chaosbringer|lightbringer)(?:[`'\"/])"
