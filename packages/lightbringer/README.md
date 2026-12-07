@@ -130,15 +130,15 @@ Per **span** (one `perf.measure(name, action)` region):
     overlapping `[start, min(processingEnd, start + duration)]`, counted from
     the interaction's start on (a script after processingEnd still counts, as
     `presentation-delay`), longest in-window time first; the first is the
-    culprit. Each has `source`, `function`, `invoker`,
-    `invokerType`, `intersectingMs` (in-window time), `forcedLayoutMs` (its
-    forced style + layout in the window), `pauseMs` and `subpart`
-    (`input-delay` / `processing-duration` / `presentation-delay`). `subpart` is
-    measured against the widened processing bounds (first join detail below),
-    not against the worst entry's input / proc / present shown on the `inp`
-    line, so the two can disagree (e.g. `proc ~0` with a culprit
-    `in processing-duration`). A script
-    outside its frame's 5 longest is counted and listed without the four names.
+    culprit. Each has `source`, `function`, `invoker`, `invokerType`,
+    `intersectingMs` (in-window time), `forcedLayoutMs` (its forced style +
+    layout in the window), `pauseMs` and `subpart` (`input-delay` /
+    `processing-duration` / `presentation-delay`). A script outside its
+    frame's 5 longest is counted and listed without the four names.
+    `subpart` is measured against the widened processing bounds (first join
+    detail below), not against the worst entry's input / proc / present shown
+    on the `inp` line, so the two can disagree (e.g. `proc ~0` with a culprit
+    `in processing-duration`).
   - `interaction.breakdown`: `scriptMs` / `styleAndLayoutMs` / `paintMs` /
     `unattributedMs`, split as web-vitals 6.2.3 splits INP. Forced layout is
     counted in `styleAndLayoutMs`, not in `scriptMs`.
