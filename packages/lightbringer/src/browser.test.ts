@@ -270,6 +270,63 @@ describe("browserCollector LoAF scripts", () => {
   });
 });
 
+describe("browserCollector LoAF timings", () => {
+  const s = (startTime: number, duration: number, extra: Record<string, unknown> = {}) => ({
+    sourceURL: `http://x.test/s${duration}.js`,
+    sourceFunctionName: `f${duration}`,
+    invoker: "BUTTON#go.onclick",
+    invokerType: "event-listener",
+    startTime,
+    executionStart: startTime + 1,
+    duration,
+    pauseDuration: 0,
+    forcedStyleAndLayoutDuration: 0,
+    window: {},
+    ...extra,
+  });
+
+  it("keeps every script's timing uncapped, in browser order, linking the kept 5 by index", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    const durations = [6, 40, 7, 30, 20, 10, 9];
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 200,
+      renderStart: 150,
+      styleAndLayoutStart: 160,
+      scripts: durations.map((d, i) => s(10 + i * 20, d, { pauseDuration: i, forcedStyleAndLayoutDuration: d / 2 })),
+    } as unknown as Entry);
+    const [e] = win.__perf!.loaf;
+    expect(e.renderStart).toBe(150);
+    expect(e.styleAndLayoutStart).toBe(160);
+    expect(e.scriptTimings).toHaveLength(7);
+    expect(e.scriptTimings![0]).toEqual({ startTime: 10, executionStart: 11, duration: 6, pauseDuration: 0, forcedStyleAndLayoutDuration: 3 });
+    // kept order is longest first: 40 → 0, 30 → 1, 20 → 2, 10 → 3, 9 → 4
+    expect(e.scriptTimings!.map((t) => t.kept)).toEqual([undefined, 0, undefined, 1, 2, 3, 4]);
+    for (const t of e.scriptTimings!) if (t.kept !== undefined) expect(e.scripts![t.kept].duration).toBe(t.duration);
+  });
+
+  it("omits renderStart / styleAndLayoutStart when 0 or missing (a frame that did not render)", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("long-animation-frame", { entryType: "long-animation-frame", startTime: 10, duration: 80, renderStart: 0, styleAndLayoutStart: 0, scripts: [s(12, 60)] } as unknown as Entry);
+    deliver("long-animation-frame", { entryType: "long-animation-frame", startTime: 200, duration: 80 } as unknown as Entry);
+    const [a, b] = win.__perf!.loaf;
+    expect("renderStart" in a || "styleAndLayoutStart" in a).toBe(false);
+    expect("renderStart" in b || "styleAndLayoutStart" in b || "scriptTimings" in b).toBe(false);
+  });
+
+  it("reads missing timing numbers as 0 and keeps the payload JSON-safe", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("long-animation-frame", { entryType: "long-animation-frame", startTime: 10, duration: 80, scripts: [{ duration: 12 }] } as unknown as Entry);
+    const t = win.__perf!.loaf[0].scriptTimings![0];
+    expect(t).toEqual({ startTime: 0, executionStart: 0, duration: 12, pauseDuration: 0, forcedStyleAndLayoutDuration: 0, kept: 0 });
+    expect(() => JSON.stringify(win.__perf!.drain!())).not.toThrow();
+  });
+});
+
 describe("browserCollector detach / attach", () => {
   it("a detached store keeps its records for the next drain instead of emitting them", () => {
     const sent: Payload[] = [];
