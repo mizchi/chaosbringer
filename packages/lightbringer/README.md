@@ -144,9 +144,9 @@ Per **span** (one `perf.measure(name, action)` region):
     counted in `styleAndLayoutMs`, not in `scriptMs`.
 
   Details of the join:
-  - processing bounds are widened over the span's events presented within
-    8 ms of the worst one (as web-vitals does, except that an event that
-    started before the span is not grouped);
+  - processing bounds are widened over the events that started inside the
+    span and were presented within 8 ms of the worst one (as web-vitals does,
+    but web-vitals does not limit the group to the span);
   - a frame with no render phase adds no frame-level style + layout;
   - paint is clamped at 0 and `unattributedMs` is the remainder, so it can be
     negative;
