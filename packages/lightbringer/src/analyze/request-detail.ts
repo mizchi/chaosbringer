@@ -62,8 +62,9 @@ function splitUnquoted(s: string, sep: string): string[] {
 }
 
 const DECIMAL = /^-?(\d+(\.\d+)?|\.\d+)([eE][-+]?\d+)?$/;
+/** C0 / C1 controls, line / paragraph separators, and bidi overrides / isolates. */
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f]/g;
+const CONTROL_CHARS = /[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
 function parseEntry(item: string): ServerTimingEntry | undefined {
   const [rawName = "", ...params] = splitUnquoted(item, ";");
@@ -83,7 +84,7 @@ function parseEntry(item: string): ServerTimingEntry | undefined {
         if (Number.isFinite(n)) e.durationMs = n;
       }
     } else if (key === "desc" && e.description === undefined) {
-      // server-controlled text the summary prints: no control characters
+      // server-controlled text the summary prints: nothing that moves or reorders the line
       const desc = val.replace(CONTROL_CHARS, "");
       e.description = desc.length > SERVER_TIMING_TEXT_MAX ? `${desc.slice(0, SERVER_TIMING_TEXT_MAX)}…` : desc;
     }
@@ -113,7 +114,11 @@ export interface CdpResourceTiming {
  * DNS / connect / TLS / send / server wait on a cache hit.
  */
 export interface RequestPhases {
-  /** request start until DNS / connect / send began (queueing, stalled, and any proxy resolution) */
+  /**
+   * request start until DNS / connect / send began (queueing, stalled, and any
+   * proxy resolution); on a service-worker response it may also include worker
+   * startup and fetch-event dispatch
+   */
   queueMs?: number;
   dnsMs?: number;
   /** TCP connect, TLS excluded */

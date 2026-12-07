@@ -58,6 +58,10 @@ describe("parseServerTiming", () => {
     expect(parseServerTiming({ "server-timing": "a;dur=1e999" })).toEqual([{ name: "a" }]);
   });
 
+  it("strips bidi overrides / isolates and line separators from desc", () => {
+    expect(parseServerTiming({ "server-timing": 'db;desc="a\u202eb\u2066c\u2028d\u2029e\u202af\u2069g"' })).toEqual([{ name: "db", description: "abcdefg" }]);
+  });
+
   it("strips C1 control characters from desc too", () => {
     expect(parseServerTiming({ "server-timing": 'db;desc="a\u009b31mb"' })).toEqual([{ name: "db", description: "a31mb" }]);
   });

@@ -115,7 +115,8 @@ Per **span** (one `perf.measure(name, action)` region):
     absent, never 0: CDP's `-1`, DNS / connect / TLS on a reused connection,
     and DNS / connect / TLS / send / wait on a cache hit or any service-worker
     response (even one the worker fetched from the network: the worker's own
-    fetch is not recorded).
+    fetch is not recorded). On a service-worker response `queueMs`, when
+    present, may also include worker startup and fetch-event dispatch.
   - `protocol` — `http/1.1`, `h2`, `h3`.
   - `priority` — `initial`, the chain's first-hop `initialPriority`, and
     `final`, after any `resourceChangedPriority`.
