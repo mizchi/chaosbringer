@@ -261,6 +261,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         resourceLoadDuration?: number;
         elementRenderDelay?: number;
         element?: string;
+        target?: string;
       }
     | undefined;
   if (lcpAttr && (lcpAttr.timeToFirstByte != null || lcpAttr.elementRenderDelay != null)) {
@@ -269,7 +270,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       p.dim(
         `    lcp ttfb=${r(lcpAttr.timeToFirstByte)} / load-delay=${r(lcpAttr.resourceLoadDelay)}` +
           ` / load=${r(lcpAttr.resourceLoadDuration)} / render-delay=${r(lcpAttr.elementRenderDelay)}ms`,
-      ) + (lcpAttr.element ? `  ${p.dim(`<${String(lcpAttr.element).slice(0, 40)}>`)}` : ""),
+      ) + ((lcpAttr.target ?? lcpAttr.element) ? `  ${p.dim(`<${String(lcpAttr.target ?? lcpAttr.element).slice(0, 40)}>`)}` : ""),
     );
   }
   if (report.renderBlocking) {

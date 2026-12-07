@@ -65,7 +65,7 @@ export function pickAttribution(
   if (!attr) return {};
   const keys: Record<string, string[]> = {
     LCP: [
-      "element",
+      "target",
       "url",
       "timeToFirstByte",
       "resourceLoadDelay",
@@ -78,6 +78,17 @@ export function pickAttribution(
       "inputDelay",
       "processingDuration",
       "presentationDelay",
+      "totalScriptDuration",
+      "totalStyleAndLayoutDuration",
+      "totalPaintDuration",
+      "totalUnattributedDuration",
+      "longestScriptSource",
+      "longestScriptFunction",
+      "longestScriptInvoker",
+      "longestScriptInvokerType",
+      "longestScriptDuration",
+      "longestScriptIntersectingDuration",
+      "longestScriptSubpart",
     ],
     CLS: ["largestShiftTarget", "largestShiftValue"],
   };

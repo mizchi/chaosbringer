@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { buildSpanFrames, buildSpanInteraction, pickAttribution } from "./vitals";
 
 describe("pickAttribution", () => {
+  it("keeps the LCP element under web-vitals 6's name, target", () => {
+    expect(pickAttribution("LCP", { target: "img#hero", url: "http://x.test/hero.jpg" })).toEqual({ target: "img#hero", url: "http://x.test/hero.jpg" });
+  });
+  it("keeps INP's longestScript* fields and totals", () => {
+    const attr = {
+      inputDelay: 2, processingDuration: 290, presentationDelay: 20,
+      totalScriptDuration: 280, totalStyleAndLayoutDuration: 12, totalPaintDuration: 8, totalUnattributedDuration: 12,
+      longestScriptSource: "http://x.test/a.js", longestScriptFunction: "f", longestScriptInvoker: "BUTTON.onclick",
+      longestScriptInvokerType: "event-listener", longestScriptDuration: 285, longestScriptIntersectingDuration: 280,
+      longestScriptSubpart: "processing-duration", interactionTime: 1234,
+    };
+    const { interactionTime: _dropped, ...kept } = attr;
+    expect(pickAttribution("INP", attr)).toEqual(kept);
+  });
   it("keeps only the LCP sub-parts", () => {
     const out = pickAttribution("LCP", {
       timeToFirstByte: 100,

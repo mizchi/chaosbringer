@@ -58,3 +58,28 @@ describe("BUDGET_METRIC.layoutShift", () => {
     expect(BUDGET_METRIC.layoutShift(spanWith())).toBeUndefined();
   });
 });
+
+describe("logSummary's lcp line", () => {
+  const printedVitals = (vitals: PerfReport["vitals"]) => {
+    const report = {
+      title: "t", url: "http://x/", vitals, spans: [], appSpans: [],
+      network: { totalRequests: 0, totalEncodedKB: 0, fromCacheCount: 0, thirdParty: { requestCount: 0, encodedKB: 0, byDomain: [] } },
+    } as unknown as PerfReport;
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      logSummary(report);
+      // oxlint-disable-next-line no-control-regex -- ESC is what the palette emits
+      return spy.mock.calls.map((c) => String(c[0])).join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+    } finally {
+      spy.mockRestore();
+    }
+  };
+  it("names the LCP element from attribution.target (web-vitals 5+ name)", () => {
+    const out = printedVitals({ LCP: { value: 900, rating: "good", attribution: { timeToFirstByte: 100, resourceLoadDelay: 0, resourceLoadDuration: 0, elementRenderDelay: 800, target: "img#hero" } } });
+    expect(out).toMatch(/lcp ttfb=100 .*<img#hero>/);
+  });
+  it("still names it from a saved report's element", () => {
+    const out = printedVitals({ LCP: { value: 900, rating: "good", attribution: { timeToFirstByte: 100, elementRenderDelay: 800, element: "h1" } } });
+    expect(out).toContain("<h1>");
+  });
+});
