@@ -146,7 +146,7 @@ Per **span** (one `perf.measure(name, action)` region):
   Details of the join:
   - processing bounds are widened over the events that started inside the
     span and were presented within 8 ms of the worst one (as web-vitals does,
-    but web-vitals does not limit the group to the span);
+    without the inside-the-span condition);
   - a frame with no render phase adds no frame-level style + layout;
   - paint is clamped at 0 and `unattributedMs` is the remainder, so it can be
     negative;
