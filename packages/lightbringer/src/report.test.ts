@@ -338,3 +338,28 @@ describe("buildReport's networkFindings", () => {
     expect(report).not.toHaveProperty("networkFindings");
   });
 });
+
+describe("logSummary's request findings", () => {
+  it("prints each finding", () => {
+    const out = printed([], {
+      networkFindings: {
+        lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "High" },
+        connectionQueued: [{ url: "http://a.test/q", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 }],
+        serverTime: [{ url: "http://a.test/api", durationMs: 500, waitMs: 180, serverTiming: [{ name: "db", durationMs: 120, description: "query" }, { name: "render", durationMs: 30 }, { name: "edge" }] }],
+      },
+    });
+    expect(out).toContain("  request findings");
+    expect(out).toContain("    lcp image requested at Low priority (raised to High)  /hero.jpg");
+    expect(out).toContain("    queued 300ms on http/1.1 behind 6 in-flight requests to http://a.test  /q");
+    expect(out).toContain("    server /api 500ms (wait 180ms)  db=120ms (query), render=30ms, edge");
+  });
+
+  it("does not say raised when the priority never changed", () => {
+    const out = printed([], { networkFindings: { lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Medium", finalPriority: "Medium" } } });
+    expect(out).toContain("lcp image requested at Medium priority  /hero.jpg");
+  });
+
+  it("prints nothing without findings", () => {
+    expect(printed([])).not.toContain("request findings");
+  });
+});

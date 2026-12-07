@@ -520,6 +520,29 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
     );
   }
 
+  // Why requests were late or slow (CDP per-request detail); see networkFindings.
+  const nf = report.networkFindings;
+  if (nf) {
+    lines.push(`  ${p.bold("request findings")}`);
+    const lp = nf.lcpLowPriority;
+    if (lp) {
+      const raised = lp.finalPriority !== lp.initialPriority ? ` (raised to ${lp.finalPriority})` : "";
+      lines.push(`    ${p.yellow(`lcp image requested at ${lp.initialPriority} priority${raised}`)}  ${p.dim(shortenUrl(lp.url))}`);
+    }
+    for (const q of nf.connectionQueued ?? []) {
+      lines.push(
+        `    ${p.yellow(`queued ${q.queueMs}ms on ${q.protocol} behind ${q.inFlight} in-flight requests to ${q.origin}`)}  ${p.dim(shortenUrl(q.url))}`,
+      );
+    }
+    for (const s of nf.serverTime ?? []) {
+      const parts = s.serverTiming
+        .map((e) => `${e.name}${e.durationMs != null ? `=${round(e.durationMs)}ms` : ""}${e.description ? ` (${e.description})` : ""}`)
+        .join(", ");
+      const wait = s.waitMs != null ? ` (wait ${s.waitMs}ms)` : "";
+      lines.push(`    ${p.dim(`server ${shortenUrl(s.url)} ${s.durationMs}ms${wait}`)}  ${parts}`);
+    }
+  }
+
   // ── alerts (always loud) ───────────────────────────────────────────────────
   const violations = checkBudgets(report);
   for (const vv of violations) {
