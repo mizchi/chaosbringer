@@ -331,6 +331,22 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       ),
     );
 
+    // Which scripts made the span's long animation frames long (LoAF script
+    // attribution) — the CPU-side "who's responsible", like ↳ from for network.
+    const ls = s.cpu.loafScripts;
+    if (ls && ls.length > 0) {
+      const top = ls
+        .slice(0, 3)
+        .map((l) => {
+          const where = (l.source ? shortenUrl(l.source) : "(no url)") + (l.function ? `:${l.function}` : "");
+          const layout = l.forcedLayoutMs > 0 ? ` (layout ${l.forcedLayoutMs}ms)` : "";
+          return `${l.invokerType} ${where} ${l.durationMs}ms${layout}`;
+        })
+        .join("  ");
+      const forced = s.cpu.forcedLayoutMs ? `  ${p.dim(`forced=${s.cpu.forcedLayoutMs}ms`)}` : "";
+      lines.push(`      ${p.dim("↳ loaf")} ${p.cyan(top)}${forced}`);
+    }
+
     if (s.interaction) {
       const it = s.interaction;
       // per-step INP: <100 good, 100-200 needs work, >200 poor (CWV thresholds).

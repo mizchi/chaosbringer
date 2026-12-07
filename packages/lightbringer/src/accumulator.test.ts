@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PerfAccumulator, accumulateSnapshot } from "./accumulator";
 import type { DrainPayload } from "./browser";
-import { buildReport, buildSpanReport, firstPartyDomainOf } from "./report";
+import { buildReport, buildSpanReport, firstPartyDomainOf, logSummary } from "./report";
 import type { RawSpan } from "./controller";
 
 const payload = (over: Partial<DrainPayload> = {}): DrainPayload => ({
@@ -45,6 +45,23 @@ const span = (name: string, start: number, end: number): RawSpan => ({
 });
 
 describe("PerfAccumulator", () => {
+  it("carries a LoAF's scripts and forcedLayout to its epoch entry, and leaves them absent when there were none", () => {
+    const acc = new PerfAccumulator();
+    const scripts = [
+      { sourceURL: "http://x.test/a.js", sourceFunctionName: "run", invoker: "BUTTON.onclick", invokerType: "event-listener", duration: 90, forcedStyleAndLayoutDuration: 60 },
+    ];
+    acc.add(
+      payload({
+        loaf: [
+          { start: 11, duration: 130, blocking: 70, scripts, forcedLayout: 0 },
+          { start: 300, duration: 60, blocking: 10 },
+        ],
+      }),
+    );
+    expect(acc.loaf[0]).toEqual({ epochStart: 1_000_011, duration: 130, blocking: 70, scripts, forcedLayout: 0 });
+    expect("scripts" in acc.loaf[1] || "forcedLayout" in acc.loaf[1]).toBe(false);
+  });
+
   it("shifts every entry to epoch ms with its own document's timeOrigin", () => {
     const acc = new PerfAccumulator();
     acc.add(
@@ -282,5 +299,70 @@ describe("buildSpanReport", () => {
     expect(buildSpanReport(span("a", 1_000_050, 1_000_300), acc, [], "")).not.toHaveProperty("layoutShift");
     const legacy = buildReport("t", "http://x.test/a", { vitals: {}, longTasks: [], loaf: [], measures: [] } as never, 1_000_000, [span("a", 1_000_050, 1_000_300)], []);
     expect(legacy.spans[0]).not.toHaveProperty("layoutShift");
+  });
+});
+
+describe("LoAF scripts in the report", () => {
+  const scripts = [
+    {
+      sourceURL: "http://x.test/node_modules/.vite/deps/react-dom_client.js?v=1",
+      sourceFunctionName: "dispatchDiscreteEvent",
+      invoker: "DIV#root.onclick",
+      invokerType: "event-listener",
+      duration: 240.04,
+      forcedStyleAndLayoutDuration: 180.02,
+    },
+  ];
+  const reportWith = (loaf: DrainPayload["loaf"]) => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ loaf }));
+    return buildReport("t", "http://x.test/a", acc, [span("click", 1_000_000, 1_001_000)], []);
+  };
+  const printed = (r: ReturnType<typeof buildReport>) => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      logSummary(r);
+      return spy.mock.calls.map((c) => String(c[0])).join("\n");
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("reports the span's LoAF scripts and forced layout", () => {
+    const cpu = reportWith([
+      { start: 100, duration: 260, blocking: 210, forcedLayout: 200.01, scripts },
+    ]).spans[0].cpu;
+    expect(cpu.forcedLayoutMs).toBe(200); // the frame total, above the kept script's 180
+    expect(cpu.loafScripts).toEqual([
+      {
+        source: scripts[0].sourceURL,
+        function: "dispatchDiscreteEvent",
+        invoker: "DIV#root.onclick",
+        invokerType: "event-listener",
+        durationMs: 240,
+        forcedLayoutMs: 180,
+        count: 1,
+      },
+    ]);
+  });
+
+  it("prints a ↳ loaf line under cpu naming the script, its time and its forced layout", () => {
+    const out = printed(
+      reportWith([{ start: 100, duration: 260, blocking: 210, forcedLayout: 200, scripts }]),
+    );
+    expect(out).toContain("↳ loaf");
+    expect(out).toContain(
+      "event-listener /node_modules/.vite/deps/react-dom_client.js?v=1:dispatchDiscreteEvent 240ms (layout 180ms)",
+    );
+    expect(out.indexOf("↳ loaf")).toBeGreaterThan(out.indexOf("longtasks="));
+    // the span total covers every script of the frame, not only the kept ones
+    expect(out).toMatch(/↳ loaf .*forced=200ms/);
+  });
+
+  it("prints no ↳ loaf line, and no new cpu fields, without LoAF scripts", () => {
+    const r = reportWith([{ start: 100, duration: 260, blocking: 210 }]);
+    expect("loafScripts" in r.spans[0].cpu).toBe(false);
+    expect("forcedLayoutMs" in r.spans[0].cpu).toBe(false);
+    expect(printed(r)).not.toContain("↳ loaf");
   });
 });

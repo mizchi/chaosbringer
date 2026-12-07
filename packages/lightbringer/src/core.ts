@@ -92,11 +92,13 @@ export type {
   PerfWindow,
   BrowserMetric,
   LongTaskEntry,
+  LoafScript,
 } from "./browser";
 // Per-domain report fragment types (also in `lightbringer/analyze`).
 export type {
   SpanNetwork,
   SpanCpu,
+  LoafScriptReport,
   SpanRender,
   SpanMemory,
   SpanInteraction,
