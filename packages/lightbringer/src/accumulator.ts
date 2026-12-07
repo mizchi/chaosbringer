@@ -21,7 +21,7 @@ export interface EpochLoaf {
   scripts?: LoafScript[];
   /** LoafEntry.forcedLayout: forced style/layout over all the frame's scripts; absent when none */
   forcedLayout?: number;
-  /** LoafEntry.renderStart in epoch ms; absent when the browser did not report it */
+  /** LoafEntry.renderStart in epoch ms; absent when 0 (frame did not render) / unreported */
   epochRenderStart?: number;
   /** LoafEntry.styleAndLayoutStart in epoch ms; absent when 0 / unreported */
   epochStyleAndLayoutStart?: number;

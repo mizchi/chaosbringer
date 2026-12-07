@@ -158,7 +158,10 @@ Per **span** (one `perf.measure(name, action)` region):
     `totalStyleAndLayoutDuration`;
   - paint is `nextPaint` minus the end of the last frame, as in web-vitals, so
     it is negative when the browser's 8 ms-rounded duration ends before that
-    frame does; `unattributedMs` is the remainder;
+    frame does; `unattributedMs` is the remainder of `nextPaint − start`, so
+    the four values add up to that. It equals the `inp` line's duration,
+    except when the processing start falls after the 8 ms-rounded duration,
+    where the split adds up to slightly more;
   - LoAF only reports frames over 50 ms and scripts over 5 ms, so a short
     interaction may have no `scripts` or `breakdown`.
 
@@ -904,7 +907,7 @@ import {
   diffMemory,
   buildTrends, // repeated-step memory series → leak verdict
   buildCoverage, // V8/CSS coverage entries → used % per chunk (innermost-range)
-  buildSpanInteraction, // Event Timing → per-step INP (input / processing / present)
+  buildSpanInteraction, // Event Timing (+ optional LoAF frames → scripts / breakdown) → per-step INP (input / processing / present)
   attributeInteraction, // LoAF frames → the scripts and time split behind that interaction
   buildSpanFrames, // rAF timestamps → dropped frames / fps
   registrableDomain,
