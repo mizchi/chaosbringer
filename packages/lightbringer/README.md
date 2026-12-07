@@ -124,11 +124,15 @@ Per **span** (one `perf.measure(name, action)` region):
   the request detail.
   - `lcpLowPriority` — the LCP image, matched by the LCP attribution `url`
     against the request's first- or last-hop URL, was requested below High
-    priority; still reported when Chromium raised it later.
+    priority; still reported when Chromium raised it later. `fromCache: true`
+    marks an image served from cache this run: the low priority cost nothing
+    here, but still applies to a cold load.
   - `connectionQueued` — a request on an HTTP/1.x origin queued more than
     50 ms while, at some instant during the queue, at least 6 other requests to
-    that origin were in flight at once (6 is Chromium's per-host connection
-    limit); cache hits are not counted; up to 5.
+    that origin held a connection at once (6 is Chromium's per-host connection
+    limit). Another request counts from the end of its own queue phase (from its
+    start when it has no CDP timing), so requests still queued themselves are not
+    counted; cache hits are not counted; up to 5.
   - `serverTime` — the slowest requests that sent `Server-Timing`, with their
     wait time and entries; up to 5.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
@@ -967,17 +971,16 @@ Things that bite, learned from the accuracy probe:
 - **`connectionQueued` cannot tell a `page.route` hold from a full connection
   pool.** A request a `page.route` handler holds (before `route.continue()`)
   shows in CDP as the same long queue phase as one waiting for a free HTTP/1.x
-  connection. The finding needs 6 or more other requests to the origin in
-  flight at once at some point during the queue, so a route that delays one or two requests is not
-  reported, but a route that delays a request while 6+ others to its origin
-  are in flight is. Read `connectionQueued` from a run without delaying
+  connection. The finding needs 6 or more other requests to the origin holding
+  a connection at once at some point during the queue, so a route that delays
+  one or two requests (or holds many of them together) is not reported, but a
+  route that delays a request while 6+ others to its origin are being served
+  is. Read `connectionQueued` from a run without delaying
   routes (fault injection) on that origin. Chromium also keeps separate
   connection pools per origin for credentialed and uncredentialed requests and
   per network isolation key (e.g. a cross-site iframe), while the finding counts
   every request to the origin, so it can over-count the requests competing for
-  one pool. `inFlight` counts each other request from its start, including
-  time it spent queued itself, so with 8 requests started together the 7th
-  reports 7 in flight against 6 sockets.
+  one pool.
 - **First/third-party split is by registrable domain** (eTLD+1) using a compact
   built-in suffix set, not the full Public Suffix List. It's correct for common
   hosts (subdomains of your site count as first-party; `*.co.uk` etc. handled),

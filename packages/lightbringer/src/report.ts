@@ -531,7 +531,8 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       const to = priorityRank(lp.finalPriority);
       const verb = from != null && to != null && to < from ? "lowered" : "raised";
       const changed = lp.finalPriority !== lp.initialPriority ? ` (${verb} to ${lp.finalPriority})` : "";
-      lines.push(`    ${p.yellow(`lcp image requested at ${lp.initialPriority} priority${changed}`)}  ${p.dim(shortenUrl(lp.url))}`);
+      const cached = lp.fromCache ? " (served from cache this run)" : "";
+      lines.push(`    ${p.yellow(`lcp image requested at ${lp.initialPriority} priority${changed}${cached}`)}  ${p.dim(shortenUrl(lp.url))}`);
     }
     for (const q of nf.connectionQueued ?? []) {
       lines.push(

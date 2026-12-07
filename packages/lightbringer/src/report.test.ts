@@ -364,6 +364,11 @@ describe("logSummary's request findings", () => {
     expect(out).toContain("lcp image requested at Medium priority  /hero.jpg");
   });
 
+  it("notes when the LCP image came from cache this run", () => {
+    const out = printed([], { networkFindings: { lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "Low", fromCache: true } } });
+    expect(out).toContain("lcp image requested at Low priority (served from cache this run)  /hero.jpg");
+  });
+
   it("prints nothing without findings", () => {
     expect(printed([])).not.toContain("request findings");
   });

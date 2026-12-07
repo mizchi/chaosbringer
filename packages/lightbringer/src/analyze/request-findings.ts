@@ -19,6 +19,8 @@ export interface LowPriorityLcp {
   initialPriority: string;
   /** after any `resourceChangedPriority` */
   finalPriority: string;
+  /** served from cache this run: the priority cost nothing here, but still applies to a cold load */
+  fromCache?: true;
 }
 
 /** (b) A request that waited for a connection behind HTTP/1.x's per-host limit. */
@@ -27,7 +29,7 @@ export interface QueuedRequest {
   origin: string;
   protocol: string;
   queueMs: number;
-  /** most other requests to the origin in flight at once during the queue */
+  /** most other requests to the origin holding a connection at once during the queue */
   inFlight: number;
 }
 
@@ -66,7 +68,12 @@ function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriority
   // the LCP url is the LAST document's; the latest request for it is that document's
   const r = reqs.findLast((q) => q.url === lcpUrl || q.firstUrl === lcpUrl);
   if (!r?.initialPriority || !isBelowHigh(r.initialPriority)) return undefined;
-  return { url: r.url, initialPriority: r.initialPriority, finalPriority: r.priority ?? r.initialPriority };
+  return {
+    url: r.url,
+    initialPriority: r.initialPriority,
+    finalPriority: r.priority ?? r.initialPriority,
+    ...(r.fromCache ? { fromCache: true as const } : {}),
+  };
 }
 
 const isHttp1 = (protocol: string | undefined) => protocol != null && /^http\/1(\.[01])?$/i.test(protocol);
@@ -98,7 +105,9 @@ function connectionQueued(reqs: NetReq[]): QueuedRequest[] {
     const others: Array<[number, number]> = [];
     for (const o of reqs) {
       if (o === r || o.fromCache || originOfReq(o) !== origin) continue;
-      others.push([o.startEpochMs, o.endEpochMs ?? o.failedEpochMs ?? Infinity]);
+      // another request holds a connection only once it leaves its own queue;
+      // without CDP timing, count it from its start
+      others.push([queuedInterval(o)?.[1] ?? o.startEpochMs, o.endEpochMs ?? o.failedEpochMs ?? Infinity]);
     }
     const inFlight = peakOverlap(q, others);
     if (inFlight < HTTP1_CONNECTIONS_PER_HOST) continue;

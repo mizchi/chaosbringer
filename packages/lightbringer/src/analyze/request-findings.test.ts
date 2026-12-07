@@ -69,6 +69,11 @@ describe("finding (a): LCP image requested below High", () => {
     expect(buildNetworkFindings([req({ url: HERO, type: "Image", initialPriority: "Low" })], undefined)).toBeUndefined();
   });
 
+  it("marks a cache hit, whose priority cost nothing this run but still applies to a cold load", () => {
+    const f = buildNetworkFindings([req({ url: HERO, type: "Image", initialPriority: "Low", priority: "Low", fromCache: true })], HERO);
+    expect(f?.lcpLowPriority).toEqual({ url: HERO, initialPriority: "Low", finalPriority: "Low", fromCache: true });
+  });
+
   it("reads the latest request for the LCP url (the last document's)", () => {
     const reqs = [
       req({ url: HERO, type: "Image", initialPriority: "High", priority: "High" }),
@@ -84,6 +89,24 @@ describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () =
     expect(f?.connectionQueued).toEqual([
       { url: "http://a.test/q", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 },
     ]);
+  });
+
+  it("fires when 6 others hold connections (sent right away) while the request queues", () => {
+    const holding = Array.from({ length: 6 }, (_, i) =>
+      req({
+        url: `http://a.test/h/${i}`,
+        protocol: "http/1.1",
+        startEpochMs: T0,
+        endEpochMs: T0 + 400,
+        timing: { requestTime: 0, sendStart: 0, sendEnd: 0.1, receiveHeadersEnd: 300 },
+      }),
+    );
+    expect(buildNetworkFindings([...holding, queued("http://a.test/q", 300)], undefined)?.connectionQueued?.[0]?.inFlight).toBe(6);
+  });
+
+  it("does not count others while they are queued themselves (7+ requests held together by page.route)", () => {
+    const held = Array.from({ length: 8 }, (_, i) => queued(`http://a.test/held/${i}`, 300));
+    expect(buildNetworkFindings(held, undefined)).toBeUndefined();
   });
 
   it("does not fire for HTTP/2 queueing", () => {
