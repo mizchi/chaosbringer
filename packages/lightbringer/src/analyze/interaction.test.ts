@@ -129,7 +129,7 @@ describe("attributeInteraction", () => {
     expect(a.scripts![1]).toEqual({ intersectingMs: 30, forcedLayoutMs: 0, pauseMs: 0, subpart: "processing-duration" });
   });
 
-  it("a LoAF without styleAndLayoutStart adds no frame style+layout (Ruling R4)", () => {
+  it("a LoAF without styleAndLayoutStart adds no frame style+layout", () => {
     const loaf: AttributableLoaf = { epochStart: 1000, duration: 160, scripts: [named("h", 50)], scriptTimings: [t(1040, 50, 10, 0)] };
     expect(attributeInteraction(it0, [loaf])!.breakdown.styleAndLayoutMs).toBe(10);
   });
@@ -140,9 +140,22 @@ describe("attributeInteraction", () => {
     expect(a.breakdown).toEqual({ scriptMs: 0, styleAndLayoutMs: 20, paintMs: 40, unattributedMs: 140 });
   });
 
-  it("clamps paint at 0 when the rounded duration ends before the last LoAF (Ruling R8)", () => {
+  it("paint is negative when the rounded duration ends before the last LoAF, as in web-vitals", () => {
     const loaf: AttributableLoaf = { epochStart: 1100, duration: 120, epochStyleAndLayoutStart: 1200 }; // ends 1220 > nextPaint 1200
-    // unattributed takes the remainder unclamped: 200 - 0 - 20 - 0
-    expect(attributeInteraction(it0, [loaf])!.breakdown).toEqual({ scriptMs: 0, styleAndLayoutMs: 20, paintMs: 0, unattributedMs: 180 });
+    const a = attributeInteraction(it0, [loaf])!;
+    // paint 1200 - 1220; unattributed 200 - 0 - 20 - (-20)
+    expect(a.breakdown).toEqual({ scriptMs: 0, styleAndLayoutMs: 20, paintMs: -20, unattributedMs: 200 });
+    const wv = webVitalsTotals(it0, [loaf]);
+    expect(Math.abs(a.breakdown.scriptMs - wv.script)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a.breakdown.styleAndLayoutMs - wv.sl)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a.breakdown.paintMs - wv.paint)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a.breakdown.unattributedMs - wv.unattributed)).toBeLessThanOrEqual(1);
+  });
+
+  it("a script ending exactly at the interaction's start is not listed", () => {
+    const loaf: AttributableLoaf = { epochStart: 900, duration: 160, epochStyleAndLayoutStart: 1040, scripts: [named("z", 100)], scriptTimings: [t(900, 100, 0, 0)] };
+    const a = attributeInteraction(it0, [loaf])!;
+    expect("scripts" in a).toBe(false);
+    expect(a.breakdown.scriptMs).toBe(0);
   });
 });

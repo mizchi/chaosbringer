@@ -126,7 +126,7 @@ export function buildSpanInteraction(
   // processingStart / processingEnd are on the event's document clock, like `start`.
   // The join's processing bounds span the worst entry's render-time group (events
   // presented within 8 ms of it), like web-vitals' groupEntriesByRenderTime:
-  // on a click the worst entry is pointerdown/pointerup, not the click (Ruling R3).
+  // on a click the worst entry is pointerdown/pointerup, not the click.
   // Unlike web-vitals, the group is anchored at the worst entry rather than built up
   // in dispatch order; the two differ only when a frame's events spread > 8 ms.
   // Also unlike web-vitals, only interactionId > 0 entries reach here (the collector

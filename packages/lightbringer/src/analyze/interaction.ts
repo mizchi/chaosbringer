@@ -33,7 +33,7 @@ export interface InteractionTiming {
 export interface AttributableLoaf {
   epochStart: number;
   duration: number;
-  /** absent when the frame did not render (Ruling R4) */
+  /** absent when the frame did not render; such a frame adds no frame-level style+layout */
   epochStyleAndLayoutStart?: number;
   /** the frame's capped, named scripts (display list) */
   scripts?: LoafScript[];
@@ -65,7 +65,7 @@ export interface InteractionBreakdown {
   scriptMs: number;
   styleAndLayoutMs: number;
   paintMs: number;
-  /** nextPaint − start minus the other three; not clamped, so it can be negative (paint is clamped at 0, Ruling R8) */
+  /** nextPaint − start minus the other three (as web-vitals; paintMs can be negative, see below) */
   unattributedMs: number;
 }
 
@@ -87,7 +87,8 @@ export function attributeInteraction(
   loaf: readonly AttributableLoaf[],
 ): InteractionAttribution | undefined {
   const start = it.epochStart;
-  // web-vitals' clamps (attributeINP), on the worst entry's render-time group bounds (Ruling R3).
+  // web-vitals' clamps (attributeINP), on the bounds of the worst entry's render-time group:
+  // on a click the worst entry is pointerdown/pointerup, whose processing does not cover the click handler.
   const processingStart = Math.max(it.epochProcessingStart, start);
   const nextPaint = Math.max(start + it.duration, processingStart);
   const processingEnd = Math.min(it.epochProcessingEnd, nextPaint);
@@ -114,6 +115,8 @@ export function attributeInteraction(
       const forced = s.duration ? (intersecting / s.duration) * s.forcedStyleAndLayoutDuration : 0;
       scriptMs += intersecting - forced;
       styleAndLayoutMs += forced;
+      // A script ending exactly at the start adds nothing; web-vitals never names it either.
+      if (intersecting <= 0) continue;
       const n = s.kept !== undefined ? f.scripts?.[s.kept] : undefined;
       attributed.push({
         ...(n
@@ -129,8 +132,9 @@ export function attributeInteraction(
 
   const last = frames[frames.length - 1];
   const lastEnd = last.epochStart + last.duration;
-  // web-vitals: paint only when the last frame reaches presentation; clamped at 0 (Ruling R8).
-  const paintMs = lastEnd >= processingEnd ? Math.max(0, nextPaint - lastEnd) : 0;
+  // web-vitals: paint only when the last frame reaches presentation. Not clamped, as in
+  // web-vitals: negative when the 8 ms-rounded duration ends before that frame does.
+  const paintMs = lastEnd >= processingEnd ? nextPaint - lastEnd : 0;
   const unattributedMs = nextPaint - start - scriptMs - styleAndLayoutMs - paintMs;
 
   const scripts = attributed

@@ -128,8 +128,9 @@ Per **span** (one `perf.measure(name, action)` region):
   interaction's window. Both are absent when no frame overlaps. Both are
   report-only: no budget, no median, no regress.
   - `interaction.scripts`: the top 5 scripts of the long animation frames
-    overlapping `[start, min(processingEnd, start + duration)]` (processingEnd
-    of the widened processing bounds, first join detail below), counted from
+    overlapping `[start, min(processingEnd, nextPaint)]`, where `nextPaint =
+    max(start + duration, processingStart)` as web-vitals clamps it
+    (processingEnd of the widened processing bounds, first join detail below), counted from
     the interaction's start on (a script after processingEnd still counts, as
     `presentation-delay`), longest in-window time first; the first is the
     culprit. Each has `source`, `function`, `invoker`, `invokerType`,
@@ -152,8 +153,9 @@ Per **span** (one `perf.measure(name, action)` region):
     (`interactionId > 0`) count, since the collector keeps no others, so a
     non-interaction event in the same frame does not widen the bounds;
   - a frame with no render phase adds no frame-level style + layout;
-  - paint is clamped at 0 and `unattributedMs` is the remainder, so it can be
-    negative;
+  - paint is `nextPaint` minus the end of the last frame, as in web-vitals, so
+    it is negative when the browser's 8 ms-rounded duration ends before that
+    frame does; `unattributedMs` is the remainder;
   - LoAF only reports frames over 50 ms and scripts over 5 ms, so a short
     interaction may have no `scripts` or `breakdown`.
 
