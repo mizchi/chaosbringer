@@ -111,7 +111,9 @@ Per **span** (one `perf.measure(name, action)` region):
   - `timing` — `queueMs`, `dnsMs`, `connectMs`, `tlsMs`, `sendMs`, `waitMs`,
     `downloadMs`, from `Response.timing`. A phase that did not happen is
     absent, never 0: CDP's `-1`, DNS / connect / TLS on a reused connection,
-    and DNS / connect / TLS / send / wait on a cache hit.
+    and DNS / connect / TLS / send / wait on a cache hit or any service-worker
+    response (even one the worker fetched from the network: the worker's own
+    fetch is not recorded).
   - `protocol` — `http/1.1`, `h2`, `h3`.
   - `priority` — `initial`, the chain's first-hop `initialPriority`, and
     `final`, after any `resourceChangedPriority`.
@@ -137,10 +139,12 @@ Per **span** (one `perf.measure(name, action)` region):
     reads 5 even when the pool was full; the cost is that a brief overlap of 6
     during a long queue also fires. Another request counts from the end of its own queue phase (from its
     start when it has no CDP timing), so requests still queued themselves are not
-    counted; cache hits are not counted; up to 5.
+    counted; cache hits and service-worker responses are not counted; up to 5.
   - `serverTime` — requests that sent `Server-Timing`, longest server wait
     (`waitMs`) first, with their total and wait time and entries; requests
-    without CDP timing (no `waitMs`) follow, by total duration; up to 5.
+    without a `waitMs` (no CDP timing, or a service-worker response) follow, by
+    total duration. Failed or unfinished requests whose headers arrived are
+    included, with `durationMs` only when they ended; up to 5.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):
@@ -982,10 +986,12 @@ Things that bite, learned from the accuracy probe:
   one or two requests (or holds many of them together) is not reported, but a
   route that delays a request while 6+ others to its origin are being served
   is. A request a route handler holds, hangs (chaosbringer's `hang` fault) or
-  fulfills itself has no CDP timing, so it counts as holding a connection from
+  fulfills itself, and any request cancelled or still waiting before a
+  response arrived, has no CDP timing, so it counts as holding a connection from
   its start until it ends, though it takes none: hung or held requests on the
   origin can make a delayed request look pool-queued. Read `connectionQueued`
-  from a run without route-held, hung or delaying faults on that origin. Chromium also keeps separate
+  from a run without route-held, hung or delaying faults, or navigations that
+  cancel in-flight requests, on that origin. Chromium also keeps separate
   connection pools per origin for credentialed and uncredentialed requests and
   per network isolation key (e.g. a cross-site iframe), while the finding counts
   every request to the origin, so it can over-count the requests competing for

@@ -544,7 +544,7 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         .map((e) => `${e.name}${e.durationMs != null ? `=${round(e.durationMs)}ms` : ""}${e.description ? ` (${e.description})` : ""}`)
         .join(", ");
       const wait = s.waitMs != null ? `, wait ${s.waitMs}ms` : "";
-      lines.push(`    ${p.dim(`server-timing ${shortenUrl(s.url)} ${s.durationMs}ms total${wait}`)}  ${parts}`);
+      lines.push(`    ${p.dim(`server-timing ${shortenUrl(s.url)} ${s.durationMs != null ? `${s.durationMs}ms total` : "unfinished"}${wait}`)}  ${parts}`);
     }
   }
 

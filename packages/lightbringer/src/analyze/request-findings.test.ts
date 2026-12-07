@@ -74,6 +74,12 @@ describe("finding (a): LCP image requested below High", () => {
     expect(f?.lcpLowPriority).toEqual({ url: HERO, initialPriority: "Low", finalPriority: "Low", fromCache: true });
   });
 
+  it("matches an LCP url with a fragment (CDP's request url has none)", () => {
+    const sprite = "http://a.test/sprite.svg";
+    const f = buildNetworkFindings([req({ url: sprite, type: "Image", initialPriority: "Low" })], `${sprite}#hero`);
+    expect(f?.lcpLowPriority?.url).toBe(sprite);
+  });
+
   it("reads the latest request for the LCP url (the last document's)", () => {
     const reqs = [
       req({ url: HERO, type: "Image", initialPriority: "High", priority: "High" }),
@@ -199,6 +205,16 @@ describe("finding (c): server time split by Server-Timing, longest server wait f
     const out = buildNetworkFindings([d, c, e], undefined)?.serverTime;
     expect(out?.map((s) => s.url)).toEqual(["http://a.test/e", "http://a.test/c", "http://a.test/d"]);
     expect(out?.[1]).not.toHaveProperty("waitMs");
+  });
+
+  it("keeps a failed or unfinished request whose headers arrived, with a duration only when it ended", () => {
+    const failed = { ...withWait("http://a.test/failed", 0, 50), endEpochMs: undefined, failedEpochMs: T0 + 700 };
+    const running = { ...withWait("http://a.test/running", 0, 20), endEpochMs: undefined };
+    const out = buildNetworkFindings([running, failed], undefined)?.serverTime;
+    expect(out?.map((s) => s.url)).toEqual(["http://a.test/failed", "http://a.test/running"]);
+    expect(out?.[0]).toMatchObject({ durationMs: 700, waitMs: 50 });
+    expect(out?.[1]).not.toHaveProperty("durationMs");
+    expect(out?.[1]?.waitMs).toBe(20);
   });
 
   it("breaks a server-wait tie by total duration, and keeps the 5 longest waits", () => {

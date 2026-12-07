@@ -36,7 +36,8 @@ export interface QueuedRequest {
 /** (c) A request's server time, split by its `Server-Timing`. */
 export interface ServerTimeSplit {
   url: string;
-  durationMs: number;
+  /** start until loadingFinished or loadingFailed; absent while unfinished */
+  durationMs?: number;
   /** request sent until first header byte, when CDP timing is known */
   waitMs?: number;
   serverTiming: ServerTimingEntry[];
@@ -48,7 +49,8 @@ export interface NetworkFindings {
   connectionQueued?: QueuedRequest[];
   /**
    * longest server wait (`waitMs`) first, then those without CDP timing by
-   * total duration; at most 5, over requests that carried Server-Timing
+   * total duration; at most 5, over requests that carried Server-Timing,
+   * failed or unfinished ones included
    */
   serverTime?: ServerTimeSplit[];
 }
@@ -69,7 +71,9 @@ export function buildNetworkFindings(reqs: NetReq[], lcpUrl: string | undefined)
 function lowPriorityLcp(reqs: NetReq[], lcpUrl: string | undefined): LowPriorityLcp | undefined {
   if (!lcpUrl) return undefined;
   // the LCP url is the LAST document's; the latest request for it is that document's
-  const r = reqs.findLast((q) => q.url === lcpUrl || q.firstUrl === lcpUrl);
+  // CDP's request url carries no fragment (it is in urlFragment)
+  const want = lcpUrl.split("#")[0];
+  const r = reqs.findLast((q) => q.url === want || q.firstUrl === want);
   if (!r?.initialPriority || !isBelowHigh(r.initialPriority)) return undefined;
   return {
     url: r.url,
@@ -144,11 +148,12 @@ export function peakOverlap([from, to]: [number, number], intervals: Array<[numb
 function serverTime(reqs: NetReq[]): ServerTimeSplit[] {
   const out: ServerTimeSplit[] = [];
   for (const r of reqs) {
-    if (!r.serverTiming?.length || r.endEpochMs == null) continue;
+    if (!r.serverTiming?.length) continue;
     const waitMs = requestPhases(r)?.waitMs;
+    const end = r.endEpochMs ?? r.failedEpochMs;
     out.push({
       url: r.url,
-      durationMs: round(r.endEpochMs - r.startEpochMs),
+      ...(end != null ? { durationMs: round(end - r.startEpochMs) } : {}),
       ...(waitMs != null ? { waitMs } : {}),
       serverTiming: r.serverTiming,
     });
@@ -158,7 +163,7 @@ function serverTime(reqs: NetReq[]): ServerTimeSplit[] {
       (a, b) =>
         Number(a.waitMs == null) - Number(b.waitMs == null) ||
         (b.waitMs ?? 0) - (a.waitMs ?? 0) ||
-        b.durationMs - a.durationMs,
+        (b.durationMs ?? -1) - (a.durationMs ?? -1),
     )
     .slice(0, FINDINGS_LIMIT);
 }

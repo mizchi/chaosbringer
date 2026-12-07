@@ -369,6 +369,11 @@ describe("logSummary's request findings", () => {
     expect(out).toContain("lcp image requested at Low priority (served from cache this run)  /hero.jpg");
   });
 
+  it("prints unfinished for a server-time entry with no duration", () => {
+    const out = printed([], { networkFindings: { serverTime: [{ url: "http://a.test/api", waitMs: 180, serverTiming: [{ name: "db", durationMs: 120 }] }] } });
+    expect(out).toContain("    server-timing /api unfinished, wait 180ms  db=120ms");
+  });
+
   it("prints nothing without findings", () => {
     expect(printed([])).not.toContain("request findings");
   });
