@@ -61,18 +61,19 @@ describe("browserCollector frame probe", () => {
   });
 });
 
-type Entry = { entryType: string; startTime: number; duration: number };
+type Entry = { entryType: string; startTime: number; duration: number } & Record<string, unknown>;
 type Payload = { longTasks: Array<{ start: number; duration: number }> };
 
 // A PerformanceObserver stub on top of installGlobals(): a test delivers
 // entries to one entry type's observer as the browser's callback would, or
 // queues them for that observer's takeRecords(), which flush() reads.
-function installObservers(emit?: (payload: string) => void) {
+function installObservers(emit?: (payload: string) => void, supported?: string[]) {
   const { win } = installGlobals();
   const observers = new Map<string, { cb: (list: { getEntries: () => Entry[] }) => void; queued: Entry[] }>();
   vi.stubGlobal(
     "PerformanceObserver",
     class {
+      static supportedEntryTypes = supported;
       cb: (list: { getEntries: () => Entry[] }) => void;
       queued: Entry[] = [];
       constructor(cb: (list: { getEntries: () => Entry[] }) => void) {
@@ -92,9 +93,10 @@ function installObservers(emit?: (payload: string) => void) {
     deliver("longtask", { entryType: "longtask", startTime, duration });
   const queueLongTask = (startTime: number, duration: number) =>
     observers.get("longtask")?.queued.push({ entryType: "longtask", startTime, duration });
+  const queue = (type: string, entry: Entry) => observers.get(type)?.queued.push(entry);
   const loaf = (startTime: number, duration: number) =>
     deliver("long-animation-frame", { entryType: "long-animation-frame", startTime, duration });
-  return { win, deliver, longTask, queueLongTask, loaf };
+  return { win, deliver, longTask, queueLongTask, queue, loaf };
 }
 
 describe("browserCollector longTaskLog / lastLongTaskEnd", () => {
@@ -193,6 +195,81 @@ describe("browserCollector longTaskLog / lastLongTaskEnd", () => {
   });
 });
 
+describe("browserCollector LoAF scripts", () => {
+  const script = (duration: number, extra: Record<string, unknown> = {}) => ({
+    sourceURL: `http://x.test/s${duration}.js`,
+    sourceFunctionName: `f${duration}`,
+    invoker: "BUTTON#go.onclick",
+    invokerType: "event-listener",
+    duration,
+    forcedStyleAndLayoutDuration: duration / 2,
+    startTime: 1, // not kept
+    window: {}, // not JSON-safe: must not be copied
+    ...extra,
+  });
+
+  it("keeps the 5 longest scripts of a frame, longest first, as plain strings and numbers", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 120,
+      blockingDuration: 70,
+      scripts: [script(6), script(40), script(7), script(30), script(20), script(10), script(9)],
+    } as unknown as Entry);
+    const [entry] = win.__perf!.loaf;
+    expect(entry.scripts!.map((s) => s.duration)).toEqual([40, 30, 20, 10, 9]);
+    expect(entry.scripts![0]).toEqual({
+      sourceURL: "http://x.test/s40.js",
+      sourceFunctionName: "f40",
+      invoker: "BUTTON#go.onclick",
+      invokerType: "event-listener",
+      duration: 40,
+      forcedStyleAndLayoutDuration: 20,
+    });
+  });
+
+  it("records forcedLayout over all of the frame's scripts, not just the kept ones", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    const durations = [6, 40, 7, 30, 20, 10, 9];
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 120,
+      scripts: durations.map((d) => script(d)),
+    } as unknown as Entry);
+    const [entry] = win.__perf!.loaf;
+    expect(entry.scripts).toHaveLength(5);
+    expect(entry.forcedLayout).toBe(durations.reduce((a, d) => a + d / 2, 0));
+  });
+
+  it("reads missing fields as '' / 0 and cuts long strings to 300 chars", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("long-animation-frame", {
+      entryType: "long-animation-frame",
+      startTime: 10,
+      duration: 80,
+      scripts: [{ duration: 12, sourceURL: `data:text/javascript,${"x".repeat(1000)}` }],
+    } as unknown as Entry);
+    const e = win.__perf!.loaf[0];
+    const s = e.scripts![0];
+    expect(s.sourceURL).toHaveLength(300);
+    expect(s).toMatchObject({ sourceFunctionName: "", invoker: "", invokerType: "", forcedStyleAndLayoutDuration: 0 });
+    expect(e.forcedLayout).toBe(0);
+  });
+
+  it("leaves scripts and forcedLayout absent when the frame has none", () => {
+    const { win, loaf, deliver } = installObservers();
+    browserCollector({ frames: false });
+    loaf(10, 90);
+    deliver("long-animation-frame", { entryType: "long-animation-frame", startTime: 200, duration: 60, scripts: [] } as unknown as Entry);
+    expect(win.__perf!.loaf.map((l) => "scripts" in l || "forcedLayout" in l)).toEqual([false, false]);
+  });
+});
+
 describe("browserCollector detach / attach", () => {
   it("a detached store keeps its records for the next drain instead of emitting them", () => {
     const sent: Payload[] = [];
@@ -253,6 +330,7 @@ describe("browserCollector detach / attach", () => {
     ["long-animation-frame", "loaf", {}],
     ["measure", "measures", { name: "m", detail: { __lbSpan: true } }],
     ["event", "events", { name: "click", interactionId: 1, processingStart: 0, processingEnd: 0 }],
+    ["layout-shift", "layoutShifts", { value: 0.01, hadRecentInput: false, sources: [] }],
   ] as const)("bounds an undrained %s buffer to the latest 10000", (type, key, extra) => {
     const { win, deliver } = installObservers();
     browserCollector({ frames: false });
@@ -273,5 +351,89 @@ describe("collectorInitScript", () => {
   it("passes frames: false into the page", () => {
     expect(collectorInitScript({ frames: false })).toMatch(/\)\(\{"frames":false\}\);\n$/);
     expect(collectorInitScript()).toMatch(/\)\(\);\n$/);
+  });
+});
+
+describe("browserCollector layout shifts", () => {
+  const el = (localName: string, id = "", classes: string[] = []) => ({
+    nodeType: 1,
+    localName,
+    id,
+    classList: classes,
+  });
+  const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+
+  it("records value, hadRecentInput and per-source selector + rects", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("layout-shift", {
+      entryType: "layout-shift",
+      startTime: 420,
+      duration: 0,
+      value: 0.31,
+      hadRecentInput: false,
+      sources: [
+        { node: el("h1", "content", ["title", "big", "x"]), previousRect: rect(0, 0, 800, 37.4), currentRect: rect(0, 500, 800, 37.4) },
+        { node: null, previousRect: rect(1, 2, 3, 4), currentRect: rect(5, 6, 7, 8) },
+      ],
+    });
+    expect(win.__perf!.layoutShifts).toEqual([
+      {
+        start: 420,
+        value: 0.31,
+        hadRecentInput: false,
+        sources: [
+          { selector: "h1#content.title.big", prev: [0, 0, 800, 37.4], cur: [0, 500, 800, 37.4] },
+          { selector: null, prev: [1, 2, 3, 4], cur: [5, 6, 7, 8] },
+        ],
+      },
+    ]);
+  });
+
+  it("names a text node by its parent element", () => {
+    const { win, deliver } = installObservers();
+    browserCollector({ frames: false });
+    deliver("layout-shift", {
+      entryType: "layout-shift",
+      startTime: 1,
+      duration: 0,
+      value: 0.1,
+      hadRecentInput: true,
+      sources: [{ node: { nodeType: 3, parentElement: el("p") }, previousRect: rect(0, 0, 1, 1), currentRect: rect(0, 9, 1, 1) }],
+    });
+    expect(win.__perf!.layoutShifts![0].sources[0].selector).toBe("p");
+    expect(win.__perf!.layoutShifts![0].hadRecentInput).toBe(true);
+  });
+
+  it("drain() moves layout shifts out and reports layoutShiftSupported", () => {
+    const { win, deliver } = installObservers(undefined, ["layout-shift", "longtask"]);
+    browserCollector({ frames: false });
+    deliver("layout-shift", { entryType: "layout-shift", startTime: 5, duration: 0, value: 0.2, hadRecentInput: false, sources: [] });
+    const p = win.__perf!.drain!();
+    expect(p.layoutShifts).toHaveLength(1);
+    expect(p.layoutShiftSupported).toBe(true);
+    expect(win.__perf!.drain!().layoutShifts).toEqual([]);
+  });
+
+  it("reports layoutShiftSupported false when the entry type is not supported", () => {
+    const { win } = installObservers();
+    browserCollector({ frames: false });
+    expect(win.__perf!.drain!().layoutShiftSupported).toBe(false);
+  });
+
+  it("flush() pulls queued layout-shift records", () => {
+    const { win, queue } = installObservers();
+    browserCollector({ frames: false });
+    queue("layout-shift", { entryType: "layout-shift", startTime: 7, duration: 0, value: 0.05, hadRecentInput: false, sources: [] });
+    win.__perf!.flush!();
+    expect(win.__perf!.layoutShifts!.map((s) => s.start)).toEqual([7]);
+  });
+
+  it("emits to node on a layout-shift callback, like the other observers", () => {
+    const sent: Array<{ layoutShifts?: unknown[] }> = [];
+    const { deliver } = installObservers((p) => sent.push(JSON.parse(p)), ["layout-shift"]);
+    browserCollector({ frames: false });
+    deliver("layout-shift", { entryType: "layout-shift", startTime: 9, duration: 0, value: 0.2, hadRecentInput: false, sources: [] });
+    expect(sent.flatMap((p) => p.layoutShifts ?? [])).toHaveLength(1);
   });
 });

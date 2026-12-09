@@ -55,7 +55,7 @@
     }
   },
   "devDependencies": {
-    "playwright": "^1.63.0",
+    "playwright": "^1.65.2",
     "typescript": "^7.0.2",
     "vite-plus": "catalog:",
     "vitest": "catalog:"

@@ -1,7 +1,9 @@
 // Render / main-thread cost analysis. Turns CDP Performance.getMetrics deltas
 // (style recalc / layout / script / nodes) and trace Paint/GPUTask events into a
-// span's render breakdown, plus long-task/LoAF into its CPU breakdown.
+// span's render breakdown, plus long-task/LoAF (and LoAF script attribution) into
+// its CPU breakdown.
 // Pure: consumes plain metric maps, trace events, and in-page timing arrays.
+import type { LoafScript } from "../browser";
 import { inEpochWindow, round, type EpochWindow } from "./util";
 
 /**
@@ -24,6 +26,24 @@ export interface SpanRender {
   gpuMs?: number;
 }
 
+/** One script source of a span's long animation frames (LoAF script attribution). */
+export interface LoafScriptReport {
+  /** PerformanceScriptTiming.sourceURL ("" when the browser gave none) */
+  source: string;
+  /** sourceFunctionName ("" for a top-level script) */
+  function: string;
+  /** invoker of the group's longest script, e.g. "DIV#root.onclick" or a script URL */
+  invoker: string;
+  /** "event-listener" | "user-callback" | "classic-script" | "module-script" | "resolve-promise" | "reject-promise" */
+  invokerType: string;
+  /** summed script duration (ms) */
+  durationMs: number;
+  /** summed forced style + layout inside the kept scripts of this group (ms) */
+  forcedLayoutMs: number;
+  /** kept script records in the group (at most 5 per frame) */
+  count: number;
+}
+
 /** CPU breakdown of a span (CPU bottleneck analysis). */
 export interface SpanCpu {
   longTaskCount: number;
@@ -33,6 +53,14 @@ export interface SpanCpu {
   loafCount: number;
   /** blockingDuration of the heaviest LoAF (ms) */
   maxLoafBlockingMs: number;
+  /**
+   * Forced style + layout (ms) over all the scripts of the span's LoAFs (the
+   * per-frame totals). Present, with loafScripts, only when an in-span LoAF
+   * reported scripts; can be 0.
+   */
+  forcedLayoutMs?: number;
+  /** top 5 script sources of the span's LoAFs, longest first (see LoafScriptReport) */
+  loafScripts?: LoafScriptReport[];
 }
 
 export interface TraceEvent {
@@ -94,19 +122,86 @@ export function buildTraceRender(
   return { paintCount, paintMs: round(paintMs), gpuMs: round(gpuMs) };
 }
 
+const LOAF_SCRIPTS_PER_SPAN = 5;
+
 export function buildSpanCpu(
   span: EpochWindow,
   longTasks: Array<{ epochStart: number; duration: number }>,
-  loaf: Array<{ epochStart: number; duration: number; blocking: number }>,
+  loaf: Array<{
+    epochStart: number;
+    duration: number;
+    blocking: number;
+    scripts?: LoafScript[];
+    forcedLayout?: number;
+  }>,
 ): SpanCpu {
   const inWindow = (epochStart: number) => inEpochWindow(epochStart, span);
   const lt = longTasks.filter((t) => inWindow(t.epochStart));
   const lf = loaf.filter((l) => inWindow(l.epochStart));
-  return {
+  const cpu: SpanCpu = {
     longTaskCount: lt.length,
     blockingMs: round(lt.reduce((a, t) => a + t.duration, 0)),
     maxLongTaskMs: round(lt.reduce((a, t) => Math.max(a, t.duration), 0)),
     loafCount: lf.length,
     maxLoafBlockingMs: round(lf.reduce((a, l) => Math.max(a, l.blocking), 0)),
   };
+  const withScripts = lf.filter((l) => l.scripts && l.scripts.length > 0);
+  if (withScripts.length === 0) return cpu;
+  // Per-frame total covers every script of the frame; older payloads only have the kept ones.
+  const forced = withScripts.reduce(
+    (a, l) =>
+      a + (l.forcedLayout ?? l.scripts!.reduce((b, s) => b + s.forcedStyleAndLayoutDuration, 0)),
+    0,
+  );
+  return {
+    ...cpu,
+    forcedLayoutMs: round(forced),
+    loafScripts: groupLoafScripts(withScripts.flatMap((l) => l.scripts!)),
+  };
+}
+
+function groupLoafScripts(scripts: LoafScript[]): LoafScriptReport[] {
+  const groups = new Map<string, LoafScriptReport & { longest: number }>();
+  for (const s of scripts) {
+    const key = JSON.stringify([s.sourceURL, s.sourceFunctionName]);
+    const g = groups.get(key);
+    if (!g) {
+      groups.set(key, {
+        source: s.sourceURL,
+        function: s.sourceFunctionName,
+        invoker: s.invoker,
+        invokerType: s.invokerType,
+        durationMs: s.duration,
+        forcedLayoutMs: s.forcedStyleAndLayoutDuration,
+        count: 1,
+        longest: s.duration,
+      });
+      continue;
+    }
+    g.durationMs += s.duration;
+    g.forcedLayoutMs += s.forcedStyleAndLayoutDuration;
+    g.count += 1;
+    if (s.duration > g.longest) {
+      g.longest = s.duration;
+      g.invoker = s.invoker;
+      g.invokerType = s.invokerType;
+    }
+  }
+  return [...groups.values()]
+    .sort(
+      (a, b) =>
+        b.durationMs - a.durationMs ||
+        a.source.localeCompare(b.source) ||
+        a.function.localeCompare(b.function),
+    )
+    .slice(0, LOAF_SCRIPTS_PER_SPAN)
+    .map((g) => ({
+      source: g.source,
+      function: g.function,
+      invoker: g.invoker,
+      invokerType: g.invokerType,
+      durationMs: round(g.durationMs),
+      forcedLayoutMs: round(g.forcedLayoutMs),
+      count: g.count,
+    }));
 }

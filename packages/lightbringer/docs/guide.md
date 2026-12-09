@@ -136,8 +136,10 @@ automatically when the output isn't a terminal (CI logs, `> file`).
 | `3p …` | Third-party slice of that network (bytes / requests / busy time / top domains). Appears only when there are third-party requests. |
 | `↳ from …` | **Which code issued the requests** (initiator script + frame, with counts). The network equivalent of "who's responsible". Shown for deep/heavy waterfalls. |
 | `cpu block=… longtasks maxTask loaf` | Main-thread blocking time, count and size of long tasks, and LoAF (long-animation-frame) blocking. This is "how long the main thread was stuck". |
+| `↳ loaf …` | **Which scripts made the long frames long** (`invokerType source:function durationMs (layout Nms)`, top 3 of `cpu.loafScripts`). Shown only when a LoAF in the span reported scripts. `(layout …)` is forced synchronous style/layout inside that script, the classic read-after-write reflow; `forced=…ms` at the end is the span's total over every script of its long frames (`cpu.forcedLayoutMs`), printed when above 0. |
 | `inp type=…ms (input / proc / present)` | Worst interaction in the span, split into input delay / processing / presentation. Shown only when an interaction occurred (see §3). |
 | `frames Nfps dropped longest` | Frame cadence. Only printed when there's an actual hitch (dropped frames or a frame gap > 33ms); smooth spans stay quiet. |
+| `cls score=… N shifts max=… [selectors]` | Layout shifts inside the step: summed shift score (not CLS — CLS is the page's worst session window), shift count, the largest one, and the elements that moved. Only printed when a counted (non-input) shift happened; `(N after input)` counts shifts excluded because they followed input. |
 | `render style=c/ms layout=c/ms nodes script=ms` | Style-recalc (count/time), layout (count/time), DOM node count, and **`script`** — the single most trustworthy number here (CDP `ScriptDuration`, ±1ms). With `PERF_TRACE=1`/`PERF_GPU=1` you also get `paint=` and `gpu=`. |
 | `mem heap=…(Δ) arraybufs listeners(Δ) docs(Δ) domNodes` | Memory gauges and their change across the span. `arraybufs` is a **count**, not bytes. The `(pre-GC)` note means deltas still include uncollected garbage; add `PERF_MEM=1` for retained-only numbers. |
 
@@ -197,7 +199,7 @@ signal — heap alone bounces with GC.
 ```
 
 No network, no blocking, no layout — the work this step claimed to do cost almost
-nothing. (`frames` and `inp` lines are simply absent when there's nothing to report.)
+nothing. (`frames`, `inp` and `cls` lines are simply absent when there's nothing to report.)
 
 ---
 

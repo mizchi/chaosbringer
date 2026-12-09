@@ -12,6 +12,7 @@ import {
   buildSpanCpu,
   type TraceEvent,
 } from "./analyze/render";
+import { buildSpanLayoutShift } from "./analyze/layout-shift";
 import { buildTrends } from "./analyze/memory";
 import type { CoverageReport } from "./analyze/coverage";
 import {
@@ -89,6 +90,9 @@ export function buildSpanReport(
     ...(navigations > 0 ? { navigations } : {}),
     interaction: buildSpanInteraction(s, entries.events),
     frames: buildSpanFrames(s, entries.frames),
+    ...(entries.layoutShiftSupported
+      ? { layoutShift: buildSpanLayoutShift(s, entries.layoutShifts ?? []) }
+      : {}),
     traceWindowUs: [s.traceStartUs, s.traceEndUs],
     budget: s.budget,
   };
@@ -327,6 +331,22 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       ),
     );
 
+    // Which scripts made the span's long animation frames long (LoAF script
+    // attribution) — the CPU-side "who's responsible", like ↳ from for network.
+    const ls = s.cpu.loafScripts;
+    if (ls && ls.length > 0) {
+      const top = ls
+        .slice(0, 3)
+        .map((l) => {
+          const where = (l.source ? shortenUrl(l.source) : "(no url)") + (l.function ? `:${l.function}` : "");
+          const layout = l.forcedLayoutMs > 0 ? ` (layout ${l.forcedLayoutMs}ms)` : "";
+          return `${l.invokerType} ${where} ${l.durationMs}ms${layout}`;
+        })
+        .join("  ");
+      const forced = s.cpu.forcedLayoutMs ? `  ${p.dim(`forced=${s.cpu.forcedLayoutMs}ms`)}` : "";
+      lines.push(`      ${p.dim("↳ loaf")} ${p.cyan(top)}${forced}`);
+    }
+
     if (s.interaction) {
       const it = s.interaction;
       // per-step INP: <100 good, 100-200 needs work, >200 poor (CWV thresholds).
@@ -346,6 +366,22 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         metric(
           "frames",
           `${f.fps}fps  ${p.yellow(`${f.droppedFrames} dropped`)}  longest=${p.yellow(`${f.longestFrameMs}ms`)}`,
+        ),
+      );
+    }
+
+    // only when the step actually moved the layout; thresholds are CLS's
+    // (0.1 / 0.25), applied to the step's sum.
+    if (s.layoutShift && s.layoutShift.count > 0) {
+      const ls = s.layoutShift;
+      const c = ls.score > 0.25 ? p.red : ls.score > 0.1 ? p.yellow : p.green;
+      const top = ls.sources.slice(0, 3).map((src) => src.selector ?? "(removed)").join(", ");
+      lines.push(
+        metric(
+          "cls",
+          `score=${c(String(ls.score))}  ${ls.count} shift${ls.count === 1 ? "" : "s"}  max=${ls.maxValue}` +
+            (top ? p.dim(`  [${top}]`) : "") +
+            (ls.inputExcludedCount > 0 ? p.dim(`  (${ls.inputExcludedCount} after input)`) : ""),
         ),
       );
     }

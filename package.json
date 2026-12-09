@@ -5,7 +5,7 @@
   "description": "Workspace root for chaosbringer (and future Layer-1 packages extracted from it).",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=22"
   },
@@ -17,13 +17,8 @@
     "check:skill-docs": "pnpm -F chaosbringer exec tsx ../../scripts/check-skill-docs.mjs",
     "check:workflow-shell": "node scripts/check-workflow-shell.mjs",
     "check:publish": "node scripts/check-publish-deps.mjs",
-    "check:engines": "node scripts/check-engines.mjs"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "duckdb",
-      "esbuild"
-    ]
+    "check:engines": "node scripts/check-engines.mjs",
+    "check:boundaries": "node scripts/check-boundaries.mjs --self-test && node scripts/check-boundaries.mjs"
   },
   "devDependencies": {
     "vite": "catalog:",

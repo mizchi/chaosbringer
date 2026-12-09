@@ -32,6 +32,11 @@ test:
 lint-nul:
     pnpm -r lint:nul
 
+# import boundaries (rules/*.yml) — needs astscan on PATH (scripts/install-astscan.sh <dir>),
+# or BOUNDARY_SCANNER=ast-grep just boundaries
+boundaries:
+    pnpm check:boundaries
+
 # remove dist + node_modules across the workspace
 clean:
     rm -rf packages/*/dist packages/*/node_modules node_modules

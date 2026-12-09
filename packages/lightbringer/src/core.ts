@@ -92,15 +92,19 @@ export type {
   PerfWindow,
   BrowserMetric,
   LongTaskEntry,
+  LoafScript,
 } from "./browser";
 // Per-domain report fragment types (also in `lightbringer/analyze`).
 export type {
   SpanNetwork,
   SpanCpu,
+  LoafScriptReport,
   SpanRender,
   SpanMemory,
   SpanInteraction,
   SpanFrames,
+  SpanLayoutShift,
+  SpanLayoutShiftSource,
   NetworkReport,
   VitalSample,
   Coverage,
@@ -137,6 +141,7 @@ export {
   DEFAULT_BUDGET_FLOORS,
   parseBudgetFloors,
   formatBudgetFloors,
+  MEDIAN_DIGITS,
 } from "./stats";
 export type {
   Stat,

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+* **Per-span layout shift.** Every span reports `layoutShift` (`score`, `count`, `inputExcludedCount`, `maxValue`, top 5 `sources` with a `tag#id.class` selector and rects) from the Layout Instability API, zero-filled when nothing shifted and absent when the browser does not support `layout-shift`. `score` is the span's sum of non-input shifts, not CLS. `layoutShift` is a span budget metric, is aggregated in `<slug>.median.json` (`layoutShift.score`), and is compared by `regress` (floor 0.01). The summary prints a `cls` line for a step that shifted.
+* **LoAF script attribution.** A span's `cpu` gets `loafScripts`, the top 5 script sources behind its long animation frames, each with `source`, `function`, `invoker`, `invokerType`, summed `durationMs` and `forcedLayoutMs`, and `count`. It also gets `forcedLayoutMs`, the span's total forced style + layout across those frames. Both are present only when a LoAF in the span reported scripts, so other spans' JSON is unchanged. They are report-only: no budget, median or `regress`. The summary prints a `↳ loaf` line under `cpu`.
+
 ## [0.5.1](https://github.com/mizchi/chaosbringer/compare/lightbringer-v0.5.0...lightbringer-v0.5.1) (2026-10-21)
 
 ### Bug Fixes
