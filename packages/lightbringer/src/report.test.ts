@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { logSummary } from "./report";
+import { buildReport, logSummary } from "./report";
 import { BUDGET_METRIC, type PerfReport, type SpanReport } from "./report-types";
+import type { AccumulatedEntries } from "./accumulator";
+import type { RawSpan } from "./controller";
+import type { NetReq } from "./analyze/network";
 
 const spanWith = (layoutShift?: SpanReport["layoutShift"]): SpanReport =>
   ({
@@ -15,11 +18,7 @@ const spanWith = (layoutShift?: SpanReport["layoutShift"]): SpanReport =>
     ...(layoutShift ? { layoutShift } : {}),
   }) as unknown as SpanReport;
 
-const printed = (spans: SpanReport[]) => {
-  const report = {
-    title: "t", url: "http://x/", vitals: {}, spans, appSpans: [],
-    network: { totalRequests: 0, totalEncodedKB: 0, fromCacheCount: 0, thirdParty: { requestCount: 0, encodedKB: 0, byDomain: [] } },
-  } as unknown as PerfReport;
+const summaryOf = (report: PerfReport): string => {
   const spy = vi.spyOn(console, "log").mockImplementation(() => {});
   try {
     logSummary(report);
@@ -30,6 +29,13 @@ const printed = (spans: SpanReport[]) => {
     spy.mockRestore();
   }
 };
+
+const printed = (spans: SpanReport[], extra: Partial<PerfReport> = {}) =>
+  summaryOf({
+    title: "t", url: "http://x/", vitals: {}, spans, appSpans: [],
+    network: { totalRequests: 0, totalEncodedKB: 0, fromCacheCount: 0, thirdParty: { requestCount: 0, encodedKB: 0, byDomain: [] } },
+    ...extra,
+  } as unknown as PerfReport);
 
 describe("logSummary's cls line", () => {
   it("prints the span's shift score, count and top selectors when it shifted", () => {
@@ -56,5 +62,328 @@ describe("BUDGET_METRIC.layoutShift", () => {
   it("reads the span's layoutShift score, undefined when unmeasured", () => {
     expect(BUDGET_METRIC.layoutShift(spanWith({ score: 0.2, count: 1, inputExcludedCount: 0, maxValue: 0.2, sources: [] }))).toBe(0.2);
     expect(BUDGET_METRIC.layoutShift(spanWith())).toBeUndefined();
+  });
+});
+
+const T = 1_700_000_000_000;
+const rawSpan: RawSpan = {
+  name: "load",
+  startEpochMs: T,
+  endEpochMs: T + 500,
+  capped: false,
+  render: { recalcStyleCount: 0, recalcStyleMs: 0, layoutCount: 0, layoutMs: 0, nodes: 0, scriptMs: 0 },
+  memory: { jsHeapUsedMB: 0, jsHeapDeltaMB: 0, arrayBuffers: 0, domNodes: 0, jsEventListeners: 0, listenersDelta: 0, documentsDelta: 0 },
+  traceStartUs: 0,
+  traceEndUs: 0,
+};
+const entriesWithLcp = (lcpUrl?: string): AccumulatedEntries => ({
+  longTasks: [], loaf: [], events: [], frames: [], measures: [],
+  documents: [{
+    url: "http://x.test/",
+    timeOrigin: T,
+    vitals: lcpUrl
+      ? { LCP: { name: "LCP", value: 900, rating: "good", attribution: { url: lcpUrl, timeToFirstByte: 100, resourceLoadDelay: 10, resourceLoadDuration: 300, elementRenderDelay: 5 } } }
+      : {},
+  }],
+});
+// NetReq records as the recorder produced them before #240: no timing,
+// protocol, priority, Early Hints or Server-Timing.
+const oldShapeReqs = (): NetReq[] => [
+  { url: "http://x.test/", type: "Document", startMono: 0, startEpochMs: T + 1, endEpochMs: T + 120, encoded: 4096, mimeType: "text/html", initiator: { type: "other" } },
+  { url: "http://x.test/hero.jpg", type: "Image", startMono: 0.13, startEpochMs: T + 130, endEpochMs: T + 420, encoded: 80_000, mimeType: "image/jpeg", initiator: { type: "parser", frame: "/:3" } },
+  { url: "http://cdn.y.test/a.js", type: "Script", startMono: 0.14, startEpochMs: T + 140, endEpochMs: T + 260, encoded: 2048, fromCache: true },
+  { url: "http://x.test/api", type: "Fetch", startMono: 0.2, startEpochMs: T + 200, failedEpochMs: T + 300 },
+];
+
+describe("a report with no request detail (pre-#240 shape)", () => {
+  it("serializes exactly as before", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    expect(JSON.stringify(report, null, 1)).toMatchInlineSnapshot(`
+      "{
+       "title": "t",
+       "url": "http://x.test/",
+       "vitals": {
+        "LCP": {
+         "value": 900,
+         "rating": "good",
+         "attribution": {
+          "url": "http://x.test/hero.jpg",
+          "timeToFirstByte": 100,
+          "resourceLoadDelay": 10,
+          "resourceLoadDuration": 300,
+          "elementRenderDelay": 5
+         }
+        }
+       },
+       "spans": [
+        {
+         "name": "load",
+         "durationMs": 500,
+         "capped": false,
+         "network": {
+          "requestCount": 4,
+          "encodedKB": 84.1,
+          "busyMs": 409,
+          "waves": 2,
+          "thirdParty": {
+           "requestCount": 1,
+           "encodedKB": 2,
+           "busyMs": 120,
+           "byDomain": [
+            {
+             "domain": "y.test",
+             "requestCount": 1,
+             "encodedKB": 2,
+             "busyMs": 120
+            }
+           ]
+          },
+          "byInitiator": [
+           {
+            "frame": "/:3",
+            "type": "parser",
+            "requestCount": 1,
+            "encodedKB": 78.1
+           },
+           {
+            "frame": "(other)",
+            "type": "other",
+            "requestCount": 1,
+            "encodedKB": 4
+           }
+          ],
+          "settledMs": 420,
+          "requests": [
+           {
+            "url": "http://x.test/hero.jpg",
+            "type": "Image",
+            "startOffsetMs": 130,
+            "durationMs": 290,
+            "kb": 78.1,
+            "thirdParty": false,
+            "initiator": {
+             "type": "parser",
+             "frame": "/:3"
+            }
+           },
+           {
+            "url": "http://cdn.y.test/a.js",
+            "type": "Script",
+            "startOffsetMs": 140,
+            "durationMs": 120,
+            "kb": 2,
+            "thirdParty": true
+           },
+           {
+            "url": "http://x.test/",
+            "type": "Document",
+            "startOffsetMs": 1,
+            "durationMs": 119,
+            "kb": 4,
+            "thirdParty": false,
+            "initiator": {
+             "type": "other"
+            }
+           },
+           {
+            "url": "http://x.test/api",
+            "type": "Fetch",
+            "startOffsetMs": 200,
+            "durationMs": 100,
+            "kb": 0,
+            "thirdParty": false,
+            "failed": true
+           }
+          ]
+         },
+         "cpu": {
+          "longTaskCount": 0,
+          "blockingMs": 0,
+          "maxLongTaskMs": 0,
+          "loafCount": 0,
+          "maxLoafBlockingMs": 0
+         },
+         "render": {
+          "recalcStyleCount": 0,
+          "recalcStyleMs": 0,
+          "layoutCount": 0,
+          "layoutMs": 0,
+          "nodes": 0,
+          "scriptMs": 0
+         },
+         "memory": {
+          "jsHeapUsedMB": 0,
+          "jsHeapDeltaMB": 0,
+          "arrayBuffers": 0,
+          "domNodes": 0,
+          "jsEventListeners": 0,
+          "listenersDelta": 0,
+          "documentsDelta": 0
+         },
+         "navigations": 1,
+         "traceWindowUs": [
+          0,
+          0
+         ]
+        }
+       ],
+       "appSpans": [],
+       "network": {
+        "totalRequests": 4,
+        "totalEncodedKB": 84.1,
+        "byType": {
+         "Document": {
+          "count": 1,
+          "encodedKB": 4
+         },
+         "Image": {
+          "count": 1,
+          "encodedKB": 78.1
+         },
+         "Script": {
+          "count": 1,
+          "encodedKB": 2
+         },
+         "Fetch": {
+          "count": 1,
+          "encodedKB": 0
+         }
+        },
+        "slowest": [
+         {
+          "url": "http://x.test/hero.jpg",
+          "type": "Image",
+          "durationMs": 290,
+          "kb": 78.1
+         },
+         {
+          "url": "http://cdn.y.test/a.js",
+          "type": "Script",
+          "durationMs": 120,
+          "kb": 2
+         },
+         {
+          "url": "http://x.test/",
+          "type": "Document",
+          "durationMs": 119,
+          "kb": 4
+         }
+        ],
+        "thirdParty": {
+         "requestCount": 1,
+         "encodedKB": 2,
+         "busyMs": 120,
+         "byDomain": [
+          {
+           "domain": "y.test",
+           "requestCount": 1,
+           "encodedKB": 2,
+           "busyMs": 120
+          }
+         ]
+        },
+        "byInitiator": [
+         {
+          "frame": "/:3",
+          "type": "parser",
+          "requestCount": 1,
+          "encodedKB": 78.1
+         },
+         {
+          "frame": "(other)",
+          "type": "other",
+          "requestCount": 1,
+          "encodedKB": 4
+         }
+        ],
+        "fromCacheCount": 1
+       }
+      }"
+    `);
+  });
+
+  it("prints the same summary as before", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    expect(summaryOf(report)).toMatchInlineSnapshot(`
+      "
+      [perf] t
+        vitals LCP=900 (good)  INP=n/a  CLS=n/a  TTFB=n/a
+          lcp ttfb=100 / load-delay=10 / load=300 / render-delay=5ms
+
+        ▸ load  500ms
+            net    busy=409ms  4reqs  2waves  84.1KB
+            3p     1reqs  2KB  busy=120ms  [y.test 2KB]
+            ↳ from /:3 (1)  (other) (1)
+            cpu    block=0ms  longtasks=0  maxTask=0ms  loaf=0/0ms
+            render style=0/0ms  layout=0/0ms  nodes=0  script=0ms
+            mem    heap=0MB (+0MB)  arraybufs=0  listeners=0 (+0)  docs=+0  domNodes=0  (pre-GC; set PERF_MEM=1 for retained-only deltas)
+        total network 4 reqs / 84.1KB  (1 from cache)
+          third-party 1 reqs / 2KB (2% of bytes) across 1 domains"
+    `);
+  });
+});
+
+describe("buildReport's networkFindings", () => {
+  it("carries the findings of the run's requests, matched against the LCP attribution url", () => {
+    const reqs = oldShapeReqs();
+    reqs[1] = { ...reqs[1]!, initialPriority: "Low", priority: "High" };
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], reqs);
+    expect(report.networkFindings).toEqual({
+      lcpLowPriority: { url: "http://x.test/hero.jpg", initialPriority: "Low", finalPriority: "High" },
+    });
+  });
+
+  it("names the span a server-time entry's request started in", () => {
+    const reqs = oldShapeReqs();
+    reqs[3] = { ...reqs[3]!, serverTiming: [{ name: "db", durationMs: 40 }] };
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], reqs);
+    expect(report.networkFindings?.serverTime).toEqual([
+      { url: "http://x.test/api", span: "load", durationMs: 100, serverTiming: [{ name: "db", durationMs: 40 }] },
+    ]);
+  });
+
+  it("is absent when nothing was found", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    expect(report).not.toHaveProperty("networkFindings");
+  });
+});
+
+describe("logSummary's request findings", () => {
+  it("prints each finding", () => {
+    const out = printed([], {
+      networkFindings: {
+        lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "High" },
+        connectionQueued: [{ url: "http://a.test/q", span: "load", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 }],
+        serverTime: [{ url: "http://a.test/api", span: "click submit", durationMs: 500, waitMs: 180, serverTiming: [{ name: "db", durationMs: 120, description: "query" }, { name: "render", durationMs: 30 }, { name: "edge" }] }],
+      },
+    });
+    expect(out).toContain("  request findings");
+    expect(out).toContain("    lcp image requested at Low priority (raised to High)  /hero.jpg");
+    expect(out).toContain("    queued 300ms on http/1.1 behind 6 in-flight requests to http://a.test  /q  in load");
+    expect(out).toContain("    server-timing /api 500ms total, wait 180ms  db=120ms (query), render=30ms, edge  in click submit");
+  });
+
+  it("says lowered when the priority went down", () => {
+    const out = printed([], { networkFindings: { lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "VeryLow" } } });
+    expect(out).toContain("lcp image requested at Low priority (lowered to VeryLow)  /hero.jpg");
+  });
+
+  it("does not say raised when the priority never changed", () => {
+    const out = printed([], { networkFindings: { lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Medium", finalPriority: "Medium" } } });
+    expect(out).toContain("lcp image requested at Medium priority  /hero.jpg");
+  });
+
+  it("notes when the LCP image came from cache this run", () => {
+    const out = printed([], { networkFindings: { lcpLowPriority: { url: "http://a.test/hero.jpg", initialPriority: "Low", finalPriority: "Low", fromCache: true } } });
+    expect(out).toContain("lcp image requested at Low priority (served from cache this run)  /hero.jpg");
+  });
+
+  it("prints unfinished for a server-time entry with no duration", () => {
+    const out = printed([], { networkFindings: { serverTime: [{ url: "http://a.test/api", waitMs: 180, serverTiming: [{ name: "db", durationMs: 120 }] }] } });
+    expect(out).toContain("    server-timing /api unfinished, wait 180ms  db=120ms");
+  });
+
+  it("prints nothing without findings", () => {
+    expect(printed([])).not.toContain("request findings");
   });
 });

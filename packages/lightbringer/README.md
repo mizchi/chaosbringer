@@ -114,6 +114,62 @@ Per **span** (one `perf.measure(name, action)` region):
   ask for (analytics, tag managers, ad tech, embedded widgets), broken down per
   domain (`network.thirdParty`). CPU spent by third-party scripts is attributed
   by the drilldown, which classifies each CPU-profiler frame by its script URL.
+- **request detail** (CDP) — each entry of a span's `network.requests[]` also
+  carries, when CDP reported it (report-only: no budget, median or `regress`):
+  - `timing` — `queueMs`, `dnsMs`, `connectMs`, `tlsMs`, `sendMs`, `waitMs`,
+    `downloadMs`, from `Response.timing`. `queueMs` runs from the request's
+    start until DNS / connect / send began, so it includes queueing, stalling
+    and any proxy resolution (there is no proxy phase). A phase that did not happen is
+    absent, never 0: CDP's `-1`, DNS / connect / TLS on a reused connection,
+    and DNS / connect / TLS / send / wait on a cache hit or any service-worker
+    response (even one the worker fetched from the network: the worker's own
+    fetch is not recorded). On a service-worker response `queueMs`, when
+    present, may also include worker startup and fetch-event dispatch. When
+    TLS starts with the connection (as reported for QUIC / h3), there is no
+    separate connect phase: `connectMs` is absent and `tlsMs` holds the whole
+    handshake.
+  - `protocol` — `http/1.1`, `h2`, `h3`.
+  - `priority` — `initial`, the chain's first-hop `initialPriority`, and
+    `final`, after any `resourceChangedPriority`.
+  - `earlyHints: true` — a 103 arrived.
+  - `serverTiming` — `name`, `durationMs`, `description` from the
+    `Server-Timing` header; absent on a memory-, disk- or prefetch-cache hit,
+    and on a service-worker response from Cache Storage or the HTTP cache (or
+    of a source CDP did not name): those headers describe the original load.
+    A `desc` is cut at 200 characters. On a 304 revalidation Chromium merges
+    the 304's headers into the cached response; if the 304 sends no
+    `Server-Timing`, the cached response's entries are reported against this
+    run's wait.
+- **request findings** — `report.networkFindings` names why requests were late
+  or slow; the summary prints them under `request findings`. Report-only, like
+  the request detail.
+  - `lcpLowPriority` — the LCP image, matched by the LCP attribution `url`
+    against the request's first- or last-hop URL (the last document's first
+    request for it, so a later re-request does not count), was requested below High
+    priority; still reported when Chromium raised it later. `fromCache: true`
+    marks an image served from cache this run: the low priority cost nothing
+    here, but still applies to a cold load. The last document is cut at its
+    navigation start (`timeOrigin`), not its commit: a request the outgoing
+    page makes for the same URL between the two is taken as the LCP load.
+    Matching by the document's `loaderId` would close this window; that
+    arrives with the navigation breakdown.
+  - `connectionQueued` — a request on an HTTP/1.x origin queued more than
+    50 ms while, at some instant during the queue, at least 6 other requests to
+    that origin held a connection at once (6 is Chromium's per-host connection
+    limit). The peak is used rather than the count when the queue ends: the
+    queue ends because a socket was just freed, so at that instant the count
+    reads 5 even when the pool was full; the cost is that a brief overlap of 6
+    during a long queue also fires. Another request counts from the end of its own queue phase (from its
+    start when it has no CDP timing), so requests still queued themselves are not
+    counted; cache hits and service-worker responses are not counted; up to 5.
+  - `serverTime` — requests that sent `Server-Timing`, longest server wait
+    (`waitMs`) first, with their total and wait time and entries; requests
+    without a `waitMs` (no CDP timing, or a service-worker response) follow, by
+    total duration. Failed or unfinished requests whose headers arrived are
+    included, with `durationMs` only when they ended; up to 5.
+  - Each `connectionQueued` and `serverTime` entry carries `span`, the name of
+    the span its request started in (absent when it started outside every
+    span); the summary prints it as `in <span>`.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):
@@ -947,6 +1003,24 @@ Things that bite, learned from the accuracy probe:
   `encodedKB`, `busyMs`, `waves`, and `thirdParty` are computed over *all* the
   span's requests; only the per-request `requests[]` list is truncated, so a
   request-heavy page doesn't bloat every report.
+- **`connectionQueued` cannot tell a `page.route` hold from a full connection
+  pool.** A request a `page.route` handler holds (before `route.continue()`)
+  shows in CDP as the same long queue phase as one waiting for a free HTTP/1.x
+  connection. The finding needs 6 or more other requests to the origin holding
+  a connection at once at some point during the queue, so a route that delays
+  one or two requests (or holds many of them together) is not reported, but a
+  route that delays a request while 6+ others to its origin are being served
+  is. A request a route handler holds, hangs (chaosbringer's `hang` fault) or
+  fulfills itself, and any request cancelled or still waiting before a
+  response arrived, has no CDP timing, so it counts as holding a connection from
+  its start until it ends, though it takes none: hung or held requests on the
+  origin can make a delayed request look pool-queued. Read `connectionQueued`
+  from a run without route-held, hung or delaying faults, or navigations that
+  cancel in-flight requests, on that origin. Chromium also keeps separate
+  connection pools per origin for credentialed and uncredentialed requests and
+  per network isolation key (e.g. a cross-site iframe), while the finding counts
+  every request to the origin, so it can over-count the requests competing for
+  one pool.
 - **First/third-party split is by registrable domain** (eTLD+1) using a compact
   built-in suffix set, not the full Public Suffix List. It's correct for common
   hosts (subdomains of your site count as first-party; `*.co.uk` etc. handled),

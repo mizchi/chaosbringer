@@ -106,6 +106,7 @@ export type {
   SpanLayoutShift,
   SpanLayoutShiftSource,
   NetworkReport,
+  NetworkFindings,
   VitalSample,
   Coverage,
   CoverageReport,
