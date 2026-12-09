@@ -391,10 +391,11 @@ describe("buildSpanNetwork: a poll is an unbroken run of repeats", () => {
     const net2 = buildSpanNetwork(span, widgets, "127.0.0.1", [0]);
     expect(net2.requests.every((r) => r.polled)).toBe(true);
     expect(net2.foregroundWaves).toBe(0);
-    // Dependent pairs of different queries, a moment apart, are batches: no poll.
+    // Dependent pairs of different queries, each fired as soon as the last
+    // answered, are a chain: no poll.
     const pages = Array.from({ length: 6 }, (_, b) => [
-      req(`${O}/api/items?p=${2 * b}`, 20 + b * 120, 20),
-      req(`${O}/api/items?p=${2 * b + 1}`, 20 + b * 120, 20),
+      req(`${O}/api/items?p=${2 * b}`, 20 + b * 22, 20),
+      req(`${O}/api/items?p=${2 * b + 1}`, 20 + b * 22, 20),
     ]).flat();
     expect(buildSpanNetwork(load, [doc, ...pages], "127.0.0.1", [0]).requests.some((r) => r.polled)).toBe(false);
   });
@@ -435,5 +436,93 @@ describe("buildSpanNetwork: polling stops at a navigation", () => {
     // A span that loaded the document has no before.
     expect(buildSpanNetwork({ startEpochMs: 3950, endEpochMs: 4900 }, reqs, "127.0.0.1", [0, 4000]).backgroundRequests).toBeUndefined();
     expect(buildSpanNetwork({ startEpochMs: 3950, endEpochMs: 4900 }, reqs, "127.0.0.1", [0]).backgroundRequests).toBe(10);
+  });
+});
+
+// A tick of a poll is not always the same: its queries change (a cursor, a
+// cache-buster), its size changes, a slow cycle or an unrelated request to
+// the endpoint overlaps one, two timers on one endpoint now and then fire
+// together. None of these is a batch, so none of them breaks the run.
+describe("buildSpanNetwork: a poll whose ticks vary", () => {
+  const O = "http://127.0.0.1";
+  const req = (url: string, start: number, ms = 20): NetReq => ({
+    url, type: "Fetch", startMono: 0, startEpochMs: start, endEpochMs: start + ms, encoded: 2048,
+  });
+  const span = { startEpochMs: 10_000, endEpochMs: 12_000 };
+  const polled = (reqs: NetReq[], steps?: number[]) => {
+    const net = buildSpanNetwork(span, reqs, "127.0.0.1", [0], steps);
+    return { net, all: net.requests.length > 0 && net.requests.every((r) => r.polled) };
+  };
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+  it("finds a Promise.all whose queries change each tick", () => {
+    const since = range(24).flatMap((i) => [
+      req(`${O}/api/feed?kind=a&since=${i * 500 - 500}`, i * 500),
+      req(`${O}/api/feed?kind=b&since=${i * 500 - 500}`, i * 500),
+    ]);
+    const { net, all } = polled(since);
+    expect(all).toBe(true);
+    expect(net.backgroundRequests).toBe(8);
+    expect(net.foregroundWaves).toBe(0);
+    const buster = range(30).flatMap((i) => [
+      req(`${O}/api/price?sym=A&_=${i}`, i * 500),
+      req(`${O}/api/price?sym=B&_=${i}`, i * 500),
+    ]);
+    expect(polled(buster).all).toBe(true);
+  });
+
+  it("finds a poll whose tick size changes", () => {
+    const items = range(24).flatMap((i) => range(1 + (i % 2)).map((j) => req(`${O}/api/item?id=${j}`, i * 500)));
+    expect(polled(items).all).toBe(true);
+  });
+
+  it("finds two polls of one endpoint at different rates", () => {
+    const two = (a: string, b: string) => [
+      ...range(40).map((i) => req(a, i * 300, 50)),
+      ...range(27).map((i) => req(b, i * 450, 50)),
+    ];
+    expect(polled(two(`${O}/api/status?w=a`, `${O}/api/status?w=b`)).all).toBe(true);
+    expect(polled(two(`${O}/graphql`, `${O}/graphql`)).all).toBe(true);
+    // Every 300 ms and every 600 ms on one URL, in 2 s steps.
+    const n = range(60).flatMap((i) => [req(`${O}/api/n`, i * 300), ...(i % 2 ? [] : [req(`${O}/api/n`, i * 300 + 1)])]);
+    expect(polled(n, range(8).map((s) => s * 2000)).all).toBe(true);
+  });
+
+  it("keeps a slow poll that one irregular tick overlaps", () => {
+    const other = [...range(12).map((i) => req(`${O}/api/status`, i * 1000)), req(`${O}/api/status?x=1`, 7005)];
+    expect(polled(other).net.backgroundRequests).toBe(2);
+    expect(polled(other).all).toBe(true);
+    const slow = range(12).map((i) => req(`${O}/api/status?t=${i}`, i * 1000, i === 7 ? 1100 : 20));
+    expect(polled(slow).all).toBe(true);
+  });
+
+  it("keeps a poll whose responses are now and then slower than its interval", () => {
+    const alt = range(100).map((i) => req(`${O}/api/status?_=${i}`, i * 200, i % 2 ? 10 : 250));
+    expect(polled(alt).all).toBe(true);
+    const stepped = range(45).map((i) => req(`${O}/api/status?_=${i}`, 100 + i * 400, i % 5 === 2 ? 450 : 10));
+    expect(polled(stepped, range(9).map((s) => s * 2000)).all).toBe(true);
+  });
+
+  it("keeps a poll that a long request to its endpoint overlaps", () => {
+    const poll = range(100).map((i) => req(`${O}/graphql`, 5000 + i * 100, 10));
+    expect(polled([...poll, req(`${O}/graphql`, 5001, 11_000)]).net.backgroundRequests).toBeGreaterThan(0);
+    // The long request starts between two of the poll's.
+    expect(polled([...poll, req(`${O}/graphql`, 5050, 11_000)]).net.backgroundRequests).toBeGreaterThan(0);
+  });
+
+  it("does not read a Promise.all refetched at once as a poll", () => {
+    const click = { startEpochMs: 1000, endEpochMs: 3000 };
+    const loop = range(5).flatMap((i) => [req(`${O}/api/items?id=1`, 1010 + i * 22), req(`${O}/api/items?id=2`, 1010 + i * 22)]);
+    const net = buildSpanNetwork(click, loop, "127.0.0.1", [0], [0, 1000]);
+    expect(net.requests.some((r) => r.polled)).toBe(false);
+    expect(net.foregroundWaves).toBeUndefined();
+    const failed = (url: string, start: number): NetReq => ({
+      url, type: "Fetch", startMono: 0, startEpochMs: start, failedEpochMs: start + 5, encoded: 0,
+    });
+    const retry = range(4).flatMap((i) => [failed(`${O}/api/save?a=1`, 1010 + i * 7), failed(`${O}/api/save?a=2`, 1010 + i * 7)]);
+    expect(buildSpanNetwork(click, retry, "127.0.0.1", [0], [0, 1000]).requests.some((r) => r.polled)).toBe(false);
+    // A single URL refetched at once is still a poll (a retry loop).
+    const one = range(5).map((i) => req(`${O}/api/items?id=1`, 1010 + i * 22));
+    expect(buildSpanNetwork(click, one, "127.0.0.1", [0], [0, 1000]).requests.every((r) => r.polled)).toBe(true);
   });
 });
