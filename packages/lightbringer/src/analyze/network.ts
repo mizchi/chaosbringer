@@ -87,7 +87,10 @@ export interface SpanNetwork {
    * does (each started after the one before was over, and either 30 ms or
    * more after it, for the same URL, or after one held open 1 s or more)
    * within one step, from 5 s before the span to 5 s after it, within its
-   * document. A request that each step fires again only repeats across
+   * document. A request of a batch (more than 4 requests to the endpoint
+   * fired together) does not repeat one of the batch before it, and a few
+   * URLs each refetched once at once, with no timer between any two
+   * requests, are no retry loop. A request that each step fires again only repeats across
    * steps (no step started between a repeat and the request it repeats),
    * so it is not a poll.
    * It is the dependency depth of what the span itself fetched, with a
@@ -493,19 +496,81 @@ const LONG_POLL_MS = 1000;
 const POLL_TYPES = new Set(["Fetch", "XHR", "Ping", "EventSource"]);
 
 /**
+ * The most requests to one endpoint fired together that can be a poll's
+ * tick: a timer that fetches a few things at once, or a few widgets on one
+ * timer. More at once is a page's batch, and a batch fired after another
+ * batch answered is a waterfall, not a poll's next tick.
+ */
+const POLL_TICK_MAX_REQUESTS = 4;
+
+/** When request `r` was over (finished, or failed / aborted), unknown while it runs. */
+function overOf(r: NetReq): number | undefined {
+  return r.endEpochMs ?? r.failedEpochMs;
+}
+
+/**
+ * How many requests to the endpoint each of `list`'s (sorted by start) was
+ * fired together with, itself included: a request joins the group of the
+ * one before while the first of the group's requests to end is not over yet,
+ * so a long request does not take in every later one while it is open, and
+ * none joins a group one of whose requests was still running at the end.
+ */
+function groupSizes(list: readonly NetReq[]): number[] {
+  const sizes: number[] = [];
+  let first = 0;
+  let join: number | undefined;
+  let open = false;
+  for (let i = 0; i <= list.length; i++) {
+    const r = list[i];
+    if (r && i > first && !open && join != null && r.startEpochMs < join) {
+      const over = overOf(r);
+      if (over == null) open = true;
+      else join = Math.min(join, over);
+      continue;
+    }
+    for (let j = first; j < i; j++) sizes[j] = i - first;
+    if (!r) break;
+    first = i;
+    join = overOf(r);
+    open = join == null;
+  }
+  return sizes;
+}
+
+/**
+ * How request `r` repeats `prev`, the endpoint's request that started just
+ * before it, as a poll does (see {@link POLL_GAP_MS}): after a timer or a
+ * long-poll (`"timer"`), or for the same URL at once (`"refetch"`). It does
+ * not when it started before `prev` was over, or when both were fired in
+ * batches of more than {@link POLL_TICK_MAX_REQUESTS} (`prevGroup` and
+ * `group`, see {@link groupSizes}): batches fired one after another are a
+ * waterfall, however long the gap between them.
+ */
+function repeats(prev: NetReq, r: NetReq, prevGroup: number, group: number): "timer" | "refetch" | undefined {
+  const over = overOf(prev);
+  if (over == null || r.startEpochMs < over) return undefined;
+  if (prevGroup > POLL_TICK_MAX_REQUESTS && group > POLL_TICK_MAX_REQUESTS) return undefined;
+  if (r.startEpochMs - over >= POLL_GAP_MS || over - prev.startEpochMs >= LONG_POLL_MS) return "timer";
+  return r.url === prev.url ? "refetch" : undefined;
+}
+
+/**
  * The span's look-around: the endpoints polled around it, and per polled
  * endpoint its poll's requests in the window before the span (with the
  * earliest of them). An endpoint is polled when, from the window before the
  * span to the window after it, {@link POLL_MIN_REQUESTS} or more of its
- * requests each repeat the previous one (see {@link POLL_GAP_MS}) within one
+ * requests each repeat the previous one (see {@link repeats}) within one
  * step: between two step starts (`stepStarts`, the span's own start always
  * among them), so no step began between a request and the one it repeats.
  * A timer repeats many times inside one 2 s step; a fetch that each of the
  * crawler's clicks runs again repeats only across them, and that is the
- * steps', not a poll. The windows stop at a navigation: a poll belongs to its
- * document, and the requests of the page before a load, or of the next page
- * a click loaded, are not this one's. A span that loaded a document has no
- * "before" of its own.
+ * steps', not a poll. Batches of requests fired one after another repeat
+ * nothing, and a step whose repeats are only refetches at once, each of a
+ * different URL, is a few URLs each fetched twice, not a retry loop. The
+ * windows stop at a navigation: a poll belongs to its document, and the
+ * requests of the page before a load, or of the next page a click loaded,
+ * are not this one's. A span that loaded a document has no "before" of its
+ * own.
  */
 function pollingAround(
   span: EpochWindow,
@@ -543,28 +608,32 @@ function pollingAround(
   for (const [k, list] of byEndpoint) {
     if (list.length <= POLL_MIN_REQUESTS) continue;
     list.sort((a, b) => a.startEpochMs - b.startEpochMs);
-    // Per step: its repeats, and the requests that take part in one.
-    const steps = new Map<number, { repeats: number; members: Set<NetReq> }>();
+    const groups = groupSizes(list);
+    // Per step: its repeats, how many of them follow a timer or a long-poll,
+    // how many times each URL was refetched at once, and the requests that
+    // take part in one.
+    const steps = new Map<
+      number,
+      { repeats: number; timer: number; refetched: Map<string, number>; members: Set<NetReq> }
+    >();
     for (let i = 1; i < list.length; i++) {
       const prev = list[i - 1]!;
       const r = list[i]!;
       const step = stepOf(r.startEpochMs);
       if (stepOf(prev.startEpochMs) !== step) continue;
-      const prevOver = prev.endEpochMs ?? prev.failedEpochMs;
-      if (prevOver == null || r.startEpochMs < prevOver) continue;
-      if (
-        r.startEpochMs - prevOver >= POLL_GAP_MS ||
-        r.url === prev.url ||
-        prevOver - prev.startEpochMs >= LONG_POLL_MS
-      ) {
-        const s = steps.get(step) ?? { repeats: 0, members: new Set<NetReq>() };
-        s.repeats += 1;
-        s.members.add(prev).add(r);
-        steps.set(step, s);
-      }
+      const how = repeats(prev, r, groups[i - 1]!, groups[i]!);
+      if (!how) continue;
+      const s = steps.get(step) ?? { repeats: 0, timer: 0, refetched: new Map<string, number>(), members: new Set<NetReq>() };
+      s.repeats += 1;
+      if (how === "timer") s.timer += 1;
+      else s.refetched.set(r.url, (s.refetched.get(r.url) ?? 0) + 1);
+      s.members.add(prev).add(r);
+      steps.set(step, s);
     }
     for (const s of steps.values()) {
       if (s.repeats < POLL_MIN_REQUESTS) continue;
+      // A few URLs each fetched twice at once, with no timer anywhere: no retry loop.
+      if (s.timer === 0 && [...s.refetched.values()].every((n) => n === 1)) continue;
       polled.add(k);
       // Only the poll's own requests make its rate before the span: a load's
       // parallel burst to the endpoint, or an earlier click's, is no poll.

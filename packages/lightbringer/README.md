@@ -79,6 +79,14 @@ Per **span** (one `perf.measure(name, action)` region):
   the one before within one span (no span started between them): each
   started after the one before was over, and either 30 ms or more after
   it, for the same URL, or after one held open 1 s or more (a long-poll).
+  Two exceptions keep a page's own fetches from reading as a poll. A
+  request fired in a batch (more than 4 requests to the endpoint fired
+  together: each started before the first of the ones before it to end was
+  over) does not repeat the request of the batch before it, so batches
+  fired one after another are a waterfall, whatever the gap between them.
+  And a span whose repeats are all refetches at once, each of a different
+  URL (a few URLs each fetched twice), is no retry loop; one URL refetched
+  over and over, or refetches with a timer repeat among them, still are.
   A timer repeats many times inside a span; a fetch that each step runs
   again repeats only across steps, so it is not a poll.
   `backgroundRequests` is how many of the span's requests went to an
