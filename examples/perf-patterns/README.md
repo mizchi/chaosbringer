@@ -69,11 +69,12 @@ values. A `page.` metric is one value per page visit whose load key matches.
 "also" lines are further metrics the pattern asserts on the same key.
 
 <!-- results:start -->
-Medians over 3 crawls per variant at the pattern's seed; measured by `pnpm report` on 2026-09-30.
+Medians over 3 crawls per variant at the pattern's seed; measured by `pnpm report` on 2026-09-30, except the rows of `api-redirect-hop`, `dependent-chain-combine`, `fetch-after-bundle`, `http1-queue-critical`, `lazy-chunk-then-fetch` and `script-injected-tag-chain`, measured on 2026-12-07.
 
 | pattern | category | what chaosbringer flags (perfKey · metric) | slow | fixed | improvement | fix |
 |---|---|---|---|---|---|---|
 | [analytics-per-event](src/patterns/analytics-per-event.ts) | network | `/ :: click button:has-text("Read the article")`<br>`network.requestCount` | 121 | 2 | −98% (61×) | Queue analytics events and send them in batches (by count or on a timer), with navigator.sendBeacon (or fetch keepalive) and a final flush on visibilitychange → hidden; throttle high-frequency sources (scroll depth changes in steps, not per event). |
+| [api-redirect-hop](src/patterns/api-redirect-hop.ts) | network | `/ :: load`<br>`network.settledMs` | 431 | 230 | −47% (1.9×) | Call the canonical URL (the one the redirect points to); if old clients need the redirect, keep it, but fix the URLs your own front end builds. |
 | [base64-inlined-assets](src/patterns/base64-inlined-assets.ts) | network | `/docs/config :: load`<br>`/docs/deploy :: load`<br>`/docs/install :: load`<br>`page.network.totalEncodedKB` | 260 | 0.8 | −99.7% (325×) | Serve shared images as files with a long-lived Cache-Control (fingerprinted names, immutable); keep data: URIs for tiny, single-use assets (a few hundred bytes), and set bundlers' inline limits accordingly. |
 | [broad-mutation-observer](src/patterns/broad-mutation-observer.ts) | main-thread | `/ :: click button:has-text("Load more")`<br>`render.scriptMs` | 99.4 | 4 | −96% (25×) | Do work proportional to the change: read record.addedNodes (and filter them cheaply) instead of rescanning the document; observe the narrowest root that can change, and batch DOM insertions (a DocumentFragment is one record). |
 | [cache-busting-query](src/patterns/cache-busting-query.ts) | network | `/docs/config :: load`<br>`/docs/deploy :: load`<br>`/docs/install :: load`<br>`page.network.totalEncodedKB` | 301 | 0.7 | −99.8% (430×) | Version assets by content (a content hash in the file name or query, set at build time), so the URL changes only when the file does; keep the long immutable max-age. |
@@ -83,16 +84,19 @@ Medians over 3 crawls per variant at the pattern's seed; measured by `pnpm repor
 | [console-log-heavy](src/patterns/console-log-heavy.ts) | main-thread | `/ :: click button:has-text("Recalculate cart")`<br>`render.scriptMs` | 29.4 | 1.1 | −96% (27×) | Keep console calls out of hot paths in production: a logger with levels (debug off by default), or strip them at build time (esbuild drop: ['console'], terser drop_console); log ids or small summaries rather than whole state objects. |
 | [cors-preflight-per-request](src/patterns/cors-preflight-per-request.ts) | network | `/ :: load`<br>`network.settledMs`<br>also `page.network.thirdParty.requestCount`: 12 → 6, −50% (2.0×) | 323 | 64.3 | −80% (5.0×) | Keep cross-origin GETs simple: no Content-Type on a request without a body, no custom headers (put versions and flags in the query string); where headers are needed, answer preflights with Access-Control-Max-Age so repeat calls skip them, or serve the API from the page's own origin (a reverse proxy under /api). |
 | [css-import-chain](src/patterns/css-import-chain.ts) | network | `/ :: load`<br>`page.vitals.FCP.value` | 796 | 292 | −63% (2.7×) | Flatten the @imports: link every stylesheet from the HTML (or concatenate them at build time), so they download in parallel. |
+| [dependent-chain-combine](src/patterns/dependent-chain-combine.ts) | network | `/ :: load`<br>`network.waves`<br>also `network.settledMs`: 485 → 172, −65% (2.8×) | 4 | 2 | −50% (2.0×) | Move the chain to the server: one endpoint (a bootstrap / BFF route, or a GraphQL query) resolves config, session and data next to each other and answers once. |
 | [detached-dom-leak](src/patterns/detached-dom-leak.ts) | memory | `/ :: click button:has-text("Open report")`<br>`memory.domNodes` | 9840 | 2835 | −71% (3.5×) | Do not hold on to removed DOM: keep the data you need to rebuild it (or a WeakRef / WeakMap keyed by live nodes), and clear caches of elements when their view unmounts. |
 | [duplicate-fetch](src/patterns/duplicate-fetch.ts) | network | `/ :: load`<br>`network.requestCount` | 4 | 2 | −50% (2.0×) | Deduplicate: share one in-flight promise (or a request cache such as SWR / React Query / a DataLoader). |
 | [eager-heavy-bundle](src/patterns/eager-heavy-bundle.ts) | main-thread | `/ :: load`<br>`render.scriptMs` | 48.1 | 3 | −94% (16×) | Load the feature on demand: import() it in the click handler (or on idle / when its section scrolls near), so the page load only runs the code the first view needs. |
 | [eager-iframes](src/patterns/eager-iframes.ts) | network | `/ :: load`<br>`page.network.thirdParty.encodedKB`<br>also `page.network.thirdParty.requestCount`: 12 → 0, −100% (∞×) | 1481 | 0 | −100% (∞×) | Add loading="lazy" to offscreen iframes (with width and height set), or show a facade (the poster and a play button) and create the iframe on click. |
 | [expensive-selectors](src/patterns/expensive-selectors.ts) | render | `/ :: click button:has-text("Dark toolbar")`<br>`render.recalcStyleMs` | 21.4 | 0.2 | −99.1% (107×) | Toggle the class on the element that changes and scope rules to it (or use CSS custom properties); avoid universal/:has() rules keyed off <body>. |
+| [fetch-after-bundle](src/patterns/fetch-after-bundle.ts) | network | `/ :: load`<br>`network.settledMs`<br>also `network.waves`: 3 → 2, −33% (1.5×) | 633 | 324 | −49% (2.0×) | Name the request in the HTML so it starts with the bundle: <link rel="preload" as="fetch" crossorigin> (the crossorigin mode must match the fetch()), or inline the first screen's data in the document. |
 | [font-block-foit](src/patterns/font-block-foit.ts) | network | `/ :: load`<br>`page.vitals.LCP.value` | 760 | 40 | −95% (19×) | Add font-display: swap (or optional) to the @font-face so the fallback paints at once; preload the font (<link rel=preload as=font crossorigin>), subset it, and self-host it on the page's origin. |
 | [font-no-subset](src/patterns/font-no-subset.ts) | network | `/ :: load`<br>`network.encodedKB`<br>also `network.settledMs`: 599 → 23.8, −96% (25×) | 1090 | 6 | −99.4% (182×) | Subset fonts to the characters the site uses (pyftsubset / glyphhanger, or the font service's text= / subset options), split large scripts into unicode-range subsets the browser downloads only when a page needs them, and serve WOFF2. |
 | [font-swap-cls](src/patterns/font-swap-cls.ts) | render | `/ :: load`<br>`page.vitals.CLS.value` | 0.2 | 0 | −100% (∞×) | Match the fallback to the web font: declare the fallback as an @font-face over a local() font with size-adjust, ascent-override, descent-override and line-gap-override set to the web font's metrics (next/font and Fontaine generate these), or use font-display: optional so a late font is not swapped in. |
 | [full-rerender-list](src/patterns/full-rerender-list.ts) | render | `/ :: click button:has-text("Complete next task")`<br>`render.layoutMs`<br>also `render.scriptMs`: 26 → 1.3, −95% (20×) | 49.7 | 1.7 | −97% (29×) | Update only what changed: touch the one row's DOM, or render through a keyed diff (React/Vue/lit keys, a virtual list) so unchanged rows are kept. |
 | [hang-no-timeout](src/patterns/hang-no-timeout.ts) | chaos | `/ :: load`<br>`effectiveMs`<br>under `slow-6s` | 6137 | 1132 | −82% (5.4×) | Put a deadline on the request (AbortController / AbortSignal.timeout) and show a fallback with a retry. |
+| [http1-queue-critical](src/patterns/http1-queue-critical.ts) | network | `/ :: load`<br>`page.vitals.LCP.value` | 752 | 136 | −82% (5.5×) | Do not spend the connections on what the first screen does not show: loading="lazy" on offscreen images (and fetchpriority on what matters). Serving the site over HTTP/2 or HTTP/3, which multiplex one connection, removes the six-request limit. |
 | [huge-dom](src/patterns/huge-dom.ts) | render | `/ :: load`<br>`render.nodes` | 60055 | 655 | −99% (92×) | Paginate or virtualise the list: render only the rows in view (here one page of 50). |
 | [idb-transaction-per-item](src/patterns/idb-transaction-per-item.ts) | main-thread | `/ :: click button:has-text("Sync contacts")`<br>`network.settledMs` | 778 | 171 | −78% (4.5×) | Batch writes into one transaction (put every record on one objectStore, await one oncomplete), or a few bounded chunks for very large imports; libraries such as idb / Dexie's bulkPut do this. |
 | [idle-raf-loop](src/patterns/idle-raf-loop.ts) | main-thread | `/ :: load`<br>`render.scriptMs` | 62.6 | 7 | −89% (8.9×) | Drive the update from the event that changes its input (a scroll or resize listener that schedules one rAF), or an IntersectionObserver; run a rAF loop only while something animates, and stop it when it is done. |
@@ -106,6 +110,7 @@ Medians over 3 crawls per variant at the pattern's seed; measured by `pnpm repor
 | [late-font-discovery](src/patterns/late-font-discovery.ts) | network | `/ :: load`<br>`page.vitals.LCP.value`<br>also `network.settledMs`: 843 → 422, −50% (2.0×) | 864 | 436 | −50% (2.0×) | Preload the fonts the first view needs from the HTML's <head>: <link rel=preload href=… as=font type=font/woff2 crossorigin> (crossorigin even on the same origin, or the preload is not used); keep the preloads to the one or two faces above the fold. |
 | [layout-animation](src/patterns/layout-animation.ts) | render | `/ :: click button:has-text("Save")`<br>`render.layoutCount` | 38 | 2 | −95% (19×) | Animate transform (and opacity) only, e.g. translateX(), or use a CSS animation on transform. |
 | [layout-thrash](src/patterns/layout-thrash.ts) | render | `/ :: click button:has-text("Grow rows")`<br>`render.layoutCount` | 200 | 1 | −99.5% (200×) | Batch the reads, then the writes (or use requestAnimationFrame / fastdom). |
+| [lazy-chunk-then-fetch](src/patterns/lazy-chunk-then-fetch.ts) | network | `/ :: click button:has-text("Open reports")`<br>`network.settledMs`<br>also `network.waves`: 2 → 1, −50% (2.0×) | 578 | 321 | −44% (1.8×) | Start the data request on the click (or in the route's loader), beside the import(), and hand the data to the view: render-as-you-fetch instead of fetch-on-render. |
 | [lcp-lazy-hero](src/patterns/lcp-lazy-hero.ts) | network | `/ :: load`<br>`page.vitals.LCP.value` | 872 | 48 | −94% (18×) | Never lazy-load the LCP image: load it eagerly with fetchpriority="high" (or preload it), and put loading="lazy" on the below-the-fold images instead. |
 | [listener-leak](src/patterns/listener-leak.ts) | memory | `/ :: click button:has-text("Refresh widget")`<br>`memory.listenersDelta` | 20 | 0 | −100% (∞×) | Return a teardown from mount (removeEventListener, or an AbortController signal) and call it before re-rendering. |
 | [long-task-click](src/patterns/long-task-click.ts) | main-thread | `/ :: click button:has-text("Compute checksum")`<br>`cpu.blockingMs` | 268 | 0 | −100% (∞×) | Split the work into slices under ~50 ms and yield between them (scheduler.yield(), or setTimeout 0). |
@@ -129,6 +134,7 @@ Medians over 3 crawls per variant at the pattern's seed; measured by `pnpm repor
 | [retry-storm](src/patterns/retry-storm.ts) | chaos | `/ :: load`<br>`network.requestCount`<br>under `api-503` | 22 | 4 | −82% (5.5×) | Cap retries and back off exponentially (with jitter in production). |
 | [revalidate-every-load](src/patterns/revalidate-every-load.ts) | network | `/docs/config :: load`<br>`/docs/deploy :: load`<br>`/docs/install :: load`<br>`page.vitals.FCP.value` | 332 | 28 | −92% (12×) | Give fingerprinted static assets Cache-Control: public, max-age=31536000, immutable, so repeat views use the cached copy without asking; keep no-cache for the HTML. |
 | [runtime-style-injection](src/patterns/runtime-style-injection.ts) | render | `/ :: click button:has-text("Show invoices")`<br>`render.recalcStyleMs` | 187 | 19.5 | −90% (9.6×) | Extract the styles at build time (static CSS, CSS Modules, a zero-runtime CSS-in-JS such as vanilla-extract or Linaria); express per-item values as CSS custom properties or a few variant classes, not one generated rule per value. |
+| [script-injected-tag-chain](src/patterns/script-injected-tag-chain.ts) | network | `/ :: load`<br>`network.settledMs`<br>also `network.waves`: 5 → 3, −40% (1.7×) | 847 | 432 | −49% (2.0×) | Put the tags the page always loads in the HTML as <script async src> (with a preconnect to the vendor's host), so they start with the document; keep the tag manager for rule-based tags only. |
 | [structured-clone-transfer](src/patterns/structured-clone-transfer.ts) | main-thread | `/ :: click button:has-text("Apply filter")`<br>`render.scriptMs` | 1332 | 4.3 | −99.7% (310×) | Transfer large buffers instead of copying them: postMessage(msg, [buffer]) (and the same on the reply), or structuredClone(value, { transfer }); share a SharedArrayBuffer when both sides must see the data at once (needs cross-origin isolation). |
 | [sync-storage-on-input](src/patterns/sync-storage-on-input.ts) | main-thread | `/ :: click button:has-text("Type a note")`<br>`render.scriptMs` | 103 | 2 | −98% (52×) | Persist only what changed, under its own key (the draft alone), and write the rest when it changes; debounce or move large writes to idle time, or use IndexedDB (asynchronous) for big state. |
 | [sync-storage-read-on-load](src/patterns/sync-storage-read-on-load.ts) | main-thread | `/app :: load`<br>`render.scriptMs` | 49.2 | 3.6 | −93% (14×) | Keep localStorage for small values: store the first screen's data (or nothing) there, put large caches in IndexedDB (asynchronous, structured, no JSON round trip) or the Cache API, and read the rest after the first render or on demand. |
@@ -165,19 +171,25 @@ Two kinds of gap are expected:
   still has over 1,500 DOM nodes after its fix, and `full-rerender-list`
   still lays out a whole list, just once. The thresholds are for unknown
   sites, not tuned to this catalog.
+- **Serial waits that are not waves** (`api-redirect-hop`,
+  `http1-queue-critical`, and `redirect-chain` / `cors-preflight-per-request`
+  before them) do not raise `network.waves`, so `request-waterfall` cannot
+  see them; see [Waterfall shapes](#waterfall-shapes). A shallow chain
+  (`fetch-after-bundle`, three waves) stays under the rule's threshold.
 
 The count moves by a pattern or two between runs. The timing rules read one
 crawl, and a pattern whose slow variant sits near a threshold (a click that
 runs 45–60 ms of script against a 50 ms bound) lands on either side of it.
 
 <!-- scan-check:start -->
-Measured by `pnpm scan-check` on 2026-10-01: one scan per variant at the pattern's seed.
+Measured by `pnpm scan-check` on 2026-10-01 (the rows of the six patterns added on 2026-12-07 on that date): one scan per variant at the pattern's seed.
 
-**56 of 68** slow variants are flagged with their own pattern; on **47** of those, the fixed variant is not.
+**59 of 74** slow variants are flagged with their own pattern; on **50** of those, the fixed variant is not.
 
 | pattern | slow: flagged by | fixed: still flagged by | slow: every rule that fired |
 |---|---|---|---|
 | [analytics-per-event](src/patterns/analytics-per-event.ts) | `chatty-action` | – | `chatty-action` |
+| [api-redirect-hop](src/patterns/api-redirect-hop.ts) | – | – | – |
 | [base64-inlined-assets](src/patterns/base64-inlined-assets.ts) | – | – | `request-waterfall`, `span-layout-time` |
 | [broad-mutation-observer](src/patterns/broad-mutation-observer.ts) | `span-blocking`, `span-script` | – | `dom-size`, `span-blocking`, `span-script` |
 | [cache-busting-query](src/patterns/cache-busting-query.ts) | `repeat-download` | – | `render-blocking`, `repeat-download`, `uncompressed-text` |
@@ -187,16 +199,19 @@ Measured by `pnpm scan-check` on 2026-10-01: one scan per variant at the pattern
 | [console-log-heavy](src/patterns/console-log-heavy.ts) | – | – | – |
 | [cors-preflight-per-request](src/patterns/cors-preflight-per-request.ts) | – | – | – |
 | [css-import-chain](src/patterns/css-import-chain.ts) | `request-waterfall` | `render-blocking` | `request-waterfall` |
+| [dependent-chain-combine](src/patterns/dependent-chain-combine.ts) | `request-waterfall` | – | `request-waterfall` |
 | [detached-dom-leak](src/patterns/detached-dom-leak.ts) | `dom-size`, `memory-leak` | `dom-size` | `dom-size`, `memory-leak` |
 | [duplicate-fetch](src/patterns/duplicate-fetch.ts) | `duplicate-request` | – | `duplicate-request` |
 | [eager-heavy-bundle](src/patterns/eager-heavy-bundle.ts) | `span-script` | – | `span-script` |
 | [eager-iframes](src/patterns/eager-iframes.ts) | `page-weight`, `third-party-heavy` | – | `page-weight`, `request-waterfall`, `span-layout-time`, `third-party-heavy` |
 | [expensive-selectors](src/patterns/expensive-selectors.ts) | `span-style` | – | `dom-size`, `span-layout-time`, `span-style` |
+| [fetch-after-bundle](src/patterns/fetch-after-bundle.ts) | – | – | – |
 | [font-block-foit](src/patterns/font-block-foit.ts) | – | – | – |
 | [font-no-subset](src/patterns/font-no-subset.ts) | `heavy-resource` | – | `heavy-resource`, `uncompressed-text` |
 | [font-swap-cls](src/patterns/font-swap-cls.ts) | `vital-cls` | – | `vital-cls` |
 | [full-rerender-list](src/patterns/full-rerender-list.ts) | `span-blocking`, `span-layout-time` | `span-blocking`, `span-layout-time` | `dom-size`, `span-blocking`, `span-layout-time`, `span-style` |
 | [hang-no-timeout](src/patterns/hang-no-timeout.ts) | `no-request-timeout` | – | `fault-new-error`, `no-request-timeout` |
+| [http1-queue-critical](src/patterns/http1-queue-critical.ts) | – | – | – |
 | [huge-dom](src/patterns/huge-dom.ts) | `dom-size`, `span-layout-time`, `span-style` | – | `dom-size`, `dropped-frames`, `span-blocking`, `span-layout-time`, `span-script`, `span-style` |
 | [idb-transaction-per-item](src/patterns/idb-transaction-per-item.ts) | `slow-action` | `slow-action` | `many-listeners`, `slow-action` |
 | [idle-raf-loop](src/patterns/idle-raf-loop.ts) | `span-script` | – | `span-script` |
@@ -210,6 +225,7 @@ Measured by `pnpm scan-check` on 2026-10-01: one scan per variant at the pattern
 | [late-font-discovery](src/patterns/late-font-discovery.ts) | – | – | – |
 | [layout-animation](src/patterns/layout-animation.ts) | `span-layout` | – | `never-idle`, `span-layout` |
 | [layout-thrash](src/patterns/layout-thrash.ts) | `span-layout`, `span-layout-time` | – | `span-layout`, `span-layout-time`, `span-style` |
+| [lazy-chunk-then-fetch](src/patterns/lazy-chunk-then-fetch.ts) | `slow-action` | – | `slow-action` |
 | [lcp-lazy-hero](src/patterns/lcp-lazy-hero.ts) | – | – | `heavy-resource`, `page-weight` |
 | [listener-leak](src/patterns/listener-leak.ts) | `memory-leak` | – | `memory-leak` |
 | [long-task-click](src/patterns/long-task-click.ts) | `dropped-frames`, `span-blocking`, `span-interaction`, `vital-inp` | – | `dropped-frames`, `span-blocking`, `span-interaction`, `span-script`, `vital-inp` |
@@ -233,6 +249,7 @@ Measured by `pnpm scan-check` on 2026-10-01: one scan per variant at the pattern
 | [retry-storm](src/patterns/retry-storm.ts) | `fault-request-storm` | – | `fault-request-storm`, `no-request-timeout` |
 | [revalidate-every-load](src/patterns/revalidate-every-load.ts) | `repeat-download` | – | `dropped-frames`, `repeat-download` |
 | [runtime-style-injection](src/patterns/runtime-style-injection.ts) | `span-style` | `span-style` | `dom-size`, `dropped-frames`, `memory-leak`, `span-blocking`, `span-interaction`, `span-layout-time`, `span-style`, `vital-inp` |
+| [script-injected-tag-chain](src/patterns/script-injected-tag-chain.ts) | `request-waterfall` | – | `request-waterfall` |
 | [structured-clone-transfer](src/patterns/structured-clone-transfer.ts) | `span-blocking`, `span-script` | – | `dropped-frames`, `slow-action`, `span-blocking`, `span-interaction`, `span-script`, `vital-inp` |
 | [sync-storage-on-input](src/patterns/sync-storage-on-input.ts) | `span-script` | – | `span-blocking`, `span-script` |
 | [sync-storage-read-on-load](src/patterns/sync-storage-read-on-load.ts) | – | – | `span-layout-time` |
@@ -246,6 +263,26 @@ Measured by `pnpm scan-check` on 2026-10-01: one scan per variant at the pattern
 | [waterfall-amplifies-delay](src/patterns/waterfall-amplifies-delay.ts) | `request-waterfall` | – | `fault-new-error`, `no-request-timeout`, `request-waterfall` |
 | [worker-offload](src/patterns/worker-offload.ts) | `span-blocking`, `span-script` | – | `dropped-frames`, `span-blocking`, `span-interaction`, `span-script`, `vital-inp` |
 <!-- scan-check:end -->
+
+## Waterfall shapes
+
+`network.waves` splits a span's requests into waves: a request that starts
+after every earlier one has ended opens a new wave. What opened each wave
+sorts the catalog's waterfall patterns into six shapes. The CDP initiator of
+a wave's first request (a `script` stack, the `parser` of a stylesheet or
+module, `other` for a redirect) tells them apart.
+
+| shape | what starts the next request | in the waterfall | patterns | fix |
+|---|---|---|---|---|
+| A. awaited fetches | a script `await`s one response before it sends the next request | one wave per request | `request-waterfall`, `waterfall-amplifies-delay`, `dependent-chain-combine` | `Promise.all` for independent requests; one server endpoint for a dependent chain |
+| B. list, then items | the list response, which names the items to fetch | a wave of one, then a wide wave | `n-plus-one` | batch the items into the list request |
+| C. found by a subresource | the parser of a stylesheet or document finds the next URL (`@import`, `url()`, `@font-face`) | one wave per level | `css-import-chain`, `late-font-discovery`, `late-discovered-lcp` | name the resource in the HTML (`<link>`, preload) |
+| D. loaded by a script | a script that has run imports or injects the next script, or starts the data request | one wave per level | `module-import-chain`, `unbundled-modules`, `eager-heavy-bundle`, `script-injected-tag-chain`, `fetch-after-bundle`, `lazy-chunk-then-fetch` | modulepreload / bundle, `<script async>` in the HTML, preload the data, start the data request beside the `import()` |
+| E. a hop inside one request | a redirect or a CORS preflight | **no new wave**: the hop and the request overlap or share an id | `redirect-chain`, `cors-preflight-per-request`, `api-redirect-hop` | call the final URL; send simple requests or cache the preflight |
+| F. a queue inside one wave | a free HTTP/1.1 connection (six per host) | **no new wave**: one wave whose bars end in steps of six | `http1-queue-critical` (and the 60 modules of `unbundled-modules`) | fewer requests up front (`loading="lazy"`), HTTP/2 |
+
+Shapes E and F cost a round trip each, as A to D do, but `waves` does not
+count them: measure them by time (`network.settledMs`, LCP).
 
 ## Layout
 
