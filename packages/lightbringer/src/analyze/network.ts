@@ -83,10 +83,10 @@ export interface SpanNetwork {
   backgroundRequests?: number;
   /**
    * `waves` without the requests to endpoints polled around the span: ones
-   * with at least 3 requests that each repeat the previous one as a poll
-   * does (each started after the one before was over, and either 30 ms or
-   * more after it, for the same URL, or after one held open 1 s or more)
-   * within one step, from 5 s before the span to 5 s after it, within its
+   * with at least 3 requests in a row that each repeat the previous one as
+   * a poll does (each started after the one before was over, and either
+   * 30 ms or more after it, for the same URL, or after one held open 1 s or
+   * more; requests to it that overlap break the run) within one step, from 5 s before the span to 5 s after it, within its
    * document. A request that each step fires again only repeats across
    * steps (no step started between a repeat and the request it repeats),
    * so it is not a poll.
@@ -455,7 +455,7 @@ export function buildGlobalNetwork(
 
 /**
  * The look-around window and request count that make an endpoint a
- * background poll for a span: this many repeats within one step, looked for
+ * background poll for a span: this many repeats in a row within one step, looked for
  * this long before the span (and, for `foregroundWaves`, after it), and this
  * many of its requests before the span for `backgroundRequests`. 5 s matches
  * the crawler's never-idle streak.
@@ -497,12 +497,14 @@ const POLL_TYPES = new Set(["Fetch", "XHR", "Ping", "EventSource"]);
  * endpoint its poll's requests in the window before the span (with the
  * earliest of them). An endpoint is polled when, from the window before the
  * span to the window after it, {@link POLL_MIN_REQUESTS} or more of its
- * requests each repeat the previous one (see {@link POLL_GAP_MS}) within one
- * step: between two step starts (`stepStarts`, the span's own start always
+ * requests in a row each repeat the previous one (see {@link POLL_GAP_MS})
+ * within one step: between two step starts (`stepStarts`, the span's own start always
  * among them), so no step began between a request and the one it repeats.
  * A timer repeats many times inside one 2 s step; a fetch that each of the
  * crawler's clicks runs again repeats only across them, and that is the
- * steps', not a poll. The windows stop at a navigation: a poll belongs to its
+ * steps', not a poll. In a row: requests to the endpoint that overlap (a
+ * batch fired at once) break the run, so dependent batches, each fired a
+ * moment after the last one answered, are a waterfall, not a poll. The windows stop at a navigation: a poll belongs to its
  * document, and the requests of the page before a load, or of the next page
  * a click loaded, are not this one's. A span that loaded a document has no
  * "before" of its own.
@@ -543,32 +545,44 @@ function pollingAround(
   for (const [k, list] of byEndpoint) {
     if (list.length <= POLL_MIN_REQUESTS) continue;
     list.sort((a, b) => a.startEpochMs - b.startEpochMs);
-    // Per step: its repeats, and the requests that take part in one.
-    const steps = new Map<number, { repeats: number; members: Set<NetReq> }>();
+    // Per step: its runs of repeats, each request repeating the one before
+    // it. Any pair that is not a repeat ends the run (a batch fired at once
+    // overlaps itself), so batches fired one after another, each with a gap
+    // before the next, make runs of one, not a poll.
+    const steps = new Map<number, Array<NetReq[]>>();
+    let run: NetReq[] | undefined;
     for (let i = 1; i < list.length; i++) {
       const prev = list[i - 1]!;
       const r = list[i]!;
       const step = stepOf(r.startEpochMs);
-      if (stepOf(prev.startEpochMs) !== step) continue;
       const prevOver = prev.endEpochMs ?? prev.failedEpochMs;
-      if (prevOver == null || r.startEpochMs < prevOver) continue;
-      if (
-        r.startEpochMs - prevOver >= POLL_GAP_MS ||
-        r.url === prev.url ||
-        prevOver - prev.startEpochMs >= LONG_POLL_MS
-      ) {
-        const s = steps.get(step) ?? { repeats: 0, members: new Set<NetReq>() };
-        s.repeats += 1;
-        s.members.add(prev).add(r);
-        steps.set(step, s);
+      const repeats =
+        stepOf(prev.startEpochMs) === step &&
+        prevOver != null &&
+        r.startEpochMs >= prevOver &&
+        (r.startEpochMs - prevOver >= POLL_GAP_MS ||
+          r.url === prev.url ||
+          prevOver - prev.startEpochMs >= LONG_POLL_MS);
+      if (!repeats) {
+        run = undefined;
+        continue;
       }
+      if (!run) {
+        run = [prev];
+        const runs = steps.get(step);
+        if (runs) runs.push(run);
+        else steps.set(step, [run]);
+      }
+      run.push(r);
     }
-    for (const s of steps.values()) {
-      if (s.repeats < POLL_MIN_REQUESTS) continue;
+    for (const runs of steps.values()) {
+      // A run of n requests is n - 1 repeats.
+      const poll = runs.filter((run) => run.length - 1 >= POLL_MIN_REQUESTS);
+      if (poll.length === 0) continue;
       polled.add(k);
       // Only the poll's own requests make its rate before the span: a load's
       // parallel burst to the endpoint, or an earlier click's, is no poll.
-      for (const r of s.members) {
+      for (const r of poll.flat()) {
         if (r.startEpochMs >= span.startEpochMs) continue;
         const b = before.get(k);
         if (b) {

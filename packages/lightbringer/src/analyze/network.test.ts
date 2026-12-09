@@ -277,8 +277,10 @@ describe("buildSpanNetwork: a page that does not poll", () => {
     expect(net.waves).toBe(7);
     expect(net.foregroundWaves).toBeUndefined();
     expect(net.requests.some((r) => r.polled)).toBe(false);
-    // Without the step starts, the steps' refetches are one stretch: a poll.
-    expect(buildSpanNetwork(load, reqs, "127.0.0.1", [0]).foregroundWaves).toBe(1);
+    // Without the step starts, the steps' refetches are one stretch: the chain's
+    // a poll. /api/user's pair fired at once breaks its run in every step, so it
+    // stays a wave of its own after the document's.
+    expect(buildSpanNetwork(load, reqs, "127.0.0.1", [0]).foregroundWaves).toBe(2);
   });
 
   it("does not count a burst before the span to the same endpoint as background", () => {
@@ -308,6 +310,79 @@ describe("buildSpanNetwork: a page that does not poll", () => {
     // burst's last request), not (50 + 30) / 5 s × 2 s + 1 = 33.
     const reqs = [...poll, ...burst(() => `${O}/graphql`, 7000, 30), ...burst(() => `${O}/graphql`, 10_500, 30)];
     expect(buildSpanNetwork(span, reqs, "127.0.0.1", [0], steps).backgroundRequests).toBe(22);
+  });
+});
+
+// A poll is an unbroken run of repeats: requests to the endpoint that overlap
+// (a batch fired at once) break it, so batches fired one after another are
+// not a poll however many of them there are.
+describe("buildSpanNetwork: a poll is an unbroken run of repeats", () => {
+  const O = "http://127.0.0.1";
+  const req = (url: string, start: number, ms = 2): NetReq => ({
+    url, type: "Fetch", startMono: 0, startEpochMs: start, endEpochMs: start + ms, encoded: 100,
+  });
+  const load = { startEpochMs: 0, endEpochMs: 5000 };
+  const doc = req(`${O}/`, 0, 15);
+  // Batch b: ten requests to one path at once, each 20 ms; the next starts 100 ms after it is over.
+  const batches = (n: number, url = (b: number, i: number) => `${O}/api/items?b=${b}&i=${i}`) =>
+    Array.from({ length: n }, (_, b) =>
+      Array.from({ length: 10 }, (_, i) => req(url(b, i), 20 + b * 120, 20)),
+    ).flat();
+
+  it("does not read dependent batches of concurrent requests as a poll", () => {
+    const net = buildSpanNetwork(load, [doc, ...batches(4)], "127.0.0.1", [0]);
+    expect(net.waves).toBe(5);
+    expect(net.requests.some((r) => r.polled)).toBe(false);
+    // Nothing polled: the waterfall reads all five waves.
+    expect(net.foregroundWaves ?? net.waves).toBe(5);
+    expect(net.foregroundWaves).toBeUndefined();
+    // The same URL in every batch (a GraphQL endpoint) is no poll either.
+    const gql = buildSpanNetwork(load, [doc, ...batches(4, () => `${O}/graphql`)], "127.0.0.1", [0]);
+    expect(gql.requests.some((r) => r.polled)).toBe(false);
+    // Nor are many batches with a timer between them: each batch breaks the run.
+    const many = buildSpanNetwork(load, [doc, ...batches(30)], "127.0.0.1", [0]);
+    expect(many.requests.some((r) => r.polled)).toBe(false);
+  });
+
+  it("still finds four sequential requests with a timer between them", () => {
+    const reqs = [doc, ...[0, 1, 2, 3].map((i) => req(`${O}/api/status`, 100 + i * 300, 20))];
+    const net = buildSpanNetwork(load, reqs, "127.0.0.1", [0]);
+    expect(net.requests.filter((r) => r.polled)).toHaveLength(4);
+    expect(net.waves).toBe(5);
+    expect(net.foregroundWaves).toBe(1);
+  });
+
+  it("keeps a poll whose one slow cycle overlaps the next", () => {
+    // Every 200 ms; the 7th response takes 300 ms, so the 8th starts before it is over.
+    const reqs = Array.from({ length: 60 }, (_, i) => req(`${O}/api/status`, i * 200, i === 56 ? 300 : 10));
+    const net = buildSpanNetwork({ startEpochMs: 10_000, endEpochMs: 12_000 }, reqs, "127.0.0.1", [0]);
+    expect(net.requests.every((r) => r.polled)).toBe(true);
+    expect(net.backgroundRequests).toBe(10);
+    // The overlap in the span: still a poll, and its rate before the span is whole.
+    const early = Array.from({ length: 60 }, (_, i) => req(`${O}/api/status`, i * 200, i === 52 ? 300 : 10));
+    const net2 = buildSpanNetwork({ startEpochMs: 10_000, endEpochMs: 12_000 }, early, "127.0.0.1", [0]);
+    expect(net2.requests.every((r) => r.polled)).toBe(true);
+    expect(net2.backgroundRequests).toBe(10);
+  });
+
+  it("keeps a poll with a concurrent burst to the same endpoint in the span", () => {
+    const poll = Array.from({ length: 120 }, (_, i) => req(`${O}/api/status`, i * 100));
+    const burst = Array.from({ length: 10 }, () => req(`${O}/api/status`, 10_550, 20));
+    const net = buildSpanNetwork({ startEpochMs: 10_000, endEpochMs: 12_000 }, [...poll, ...burst], "127.0.0.1", [0]);
+    expect(net.requests.every((r) => r.polled)).toBe(true);
+    expect(net.backgroundRequests).toBe(21);
+  });
+
+  it("finds a poll that starts inside the span, and long-polls", () => {
+    const load2 = { startEpochMs: 0, endEpochMs: 2000 };
+    const late = [doc, ...Array.from({ length: 8 }, (_, i) => req(`${O}/api/tick?${i}`, 1500 + i * 250, 5))];
+    const net = buildSpanNetwork(load2, late, "127.0.0.1", [0]);
+    // 1500, 1750 and 2000 (the span end is inclusive) are the span's.
+    expect(net.requests.filter((r) => r.polled)).toHaveLength(3);
+    expect(net.foregroundWaves).toBe(1);
+    // Long-polls, the same URL reconnected at once, each held 1.2 s.
+    const lp = [doc, ...[0, 1, 2, 3].map((i) => req(`${O}/api/lp`, 20 + i * 1200, 1200))];
+    expect(buildSpanNetwork(load, lp, "127.0.0.1", [0]).foregroundWaves).toBe(1);
   });
 });
 
