@@ -313,10 +313,10 @@ describe("buildSpanNetwork: a page that does not poll", () => {
   });
 });
 
-// A poll is an unbroken run of repeats: requests to the endpoint that overlap
-// (a batch fired at once) break it, so batches fired one after another are
-// not a poll however many of them there are.
-describe("buildSpanNetwork: a poll is an unbroken run of repeats", () => {
+// A batch fired at once (more than four requests to the endpoint together)
+// repeats nothing, so batches fired one after another are not a poll however
+// many of them there are.
+describe("buildSpanNetwork: batches of requests are not a poll", () => {
   const O = "http://127.0.0.1";
   const req = (url: string, start: number, ms = 2): NetReq => ({
     url, type: "Fetch", startMono: 0, startEpochMs: start, endEpochMs: start + ms, encoded: 100,
@@ -342,6 +342,13 @@ describe("buildSpanNetwork: a poll is an unbroken run of repeats", () => {
     // Nor are many batches with a timer between them: each batch breaks the run.
     const many = buildSpanNetwork(load, [doc, ...batches(30)], "127.0.0.1", [0]);
     expect(many.requests.some((r) => r.polled)).toBe(false);
+  });
+
+  it("does not read a few URLs each fetched twice at once as a retry loop", () => {
+    const reqs = [doc, ...["A", "A", "B", "B", "C", "C"].map((q, i) => req(`${O}/api/items?q=${q}`, 20 + i * 10, 2))];
+    const net = buildSpanNetwork(load, reqs, "127.0.0.1", [0]);
+    expect(net.requests.some((r) => r.polled)).toBe(false);
+    expect(net.foregroundWaves).toBeUndefined();
   });
 
   it("still finds four sequential requests with a timer between them", () => {
@@ -508,6 +515,65 @@ describe("buildSpanNetwork: a poll whose ticks vary", () => {
     expect(polled([...poll, req(`${O}/graphql`, 5001, 11_000)]).net.backgroundRequests).toBeGreaterThan(0);
     // The long request starts between two of the poll's.
     expect(polled([...poll, req(`${O}/graphql`, 5050, 11_000)]).net.backgroundRequests).toBeGreaterThan(0);
+  });
+
+  it("finds a poll that fetches a follow-up page as a tick answers", () => {
+    // Page 1 every second, and page 2 with page 1's cursor as soon as it answers.
+    const feed = range(12).flatMap((i) => [
+      req(`${O}/api/feed?cursor=0`, 5000 + i * 1000, 50),
+      req(`${O}/api/feed?cursor=${i}`, 5055 + i * 1000, 50),
+    ]);
+    expect(polled(feed).all).toBe(true);
+    // Details fetched after every other tick.
+    const items = range(24).flatMap((i) => [
+      req(`${O}/api/items?since=${i}`, 5000 + i * 500),
+      ...(i % 2 ? [req(`${O}/api/items?ids=${i}`, 5025 + i * 500)] : []),
+    ]);
+    expect(polled(items).all).toBe(true);
+  });
+
+  it("keeps a poll that a click's request to its endpoint lands between", () => {
+    const steps = range(6).map((s) => 6000 + s * 2000);
+    const status = [
+      ...range(24).map((i) => req(`${O}/api/status?t=${i}`, 5000 + i * 500)),
+      ...steps.map((s) => req(`${O}/api/status?refresh=1`, s + 1025)),
+    ];
+    expect(polled(status, steps).all).toBe(true);
+    // A GraphQL poll, and two queries at once after one of its answers.
+    const gql = [
+      ...range(24).map((i) => req(`${O}/graphql`, 5000 + i * 500)),
+      ...steps.flatMap((s) => [req(`${O}/graphql`, s + 1025, 40), req(`${O}/graphql`, s + 1026, 40)]),
+    ];
+    expect(polled(gql, steps).all).toBe(true);
+  });
+
+  it("keeps a short poll whose response is now and then slower than two intervals", () => {
+    // Every 100 ms, 40 ms each but 250 ms every 4th: 92.5 ms on average.
+    const spiky = range(60).map((i) => req(`${O}/s?t=${i}`, 6000 + i * 100, i % 4 ? 40 : 250));
+    const net = buildSpanNetwork(span, spiky, "127.0.0.1", [], [10_000]);
+    expect(net.foregroundWaves).toBe(0);
+    expect(net.backgroundRequests).toBe(20);
+  });
+
+  it("does not read pairs of pages chained back to back as a long-poll", () => {
+    // Each pair takes over 1 s from its first start to its last end, but no
+    // request is held open 1 s.
+    const pages = (gap: number, a: number, b: number, bAt: number) => {
+      let t = 20;
+      return range(4).flatMap((p) => {
+        const pair = [req(`${O}/api/items?p=${2 * p}`, t, a), req(`${O}/api/items?p=${2 * p + 1}`, t + bAt, b)];
+        t += Math.max(a, bAt + b) + gap;
+        return pair;
+      });
+    };
+    const load = { startEpochMs: 0, endEpochMs: 8000 };
+    const doc = req(`${O}/`, 0, 15);
+    for (const reqs of [pages(2, 980, 990, 10), pages(2, 600, 600, 500)]) {
+      const net = buildSpanNetwork(load, [doc, ...reqs], "127.0.0.1", [0]);
+      expect(net.waves).toBe(5);
+      expect(net.requests.some((r) => r.polled)).toBe(false);
+      expect(net.foregroundWaves).toBeUndefined();
+    }
   });
 
   it("does not read a Promise.all refetched at once as a poll", () => {
