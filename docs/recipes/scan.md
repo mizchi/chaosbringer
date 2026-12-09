@@ -47,12 +47,12 @@ chaosbringer scan --url https://staging.example.com --max-pages 30 \
    [Settling between steps](./perf.md#settling-between-steps---settle).
    A poll's requests are graded as `never-idle`, not as the steps they
    land in. An endpoint (query strings ignored) is polled when, within
-   5 s of the step, at least 3 of its fetch / XHR / beacon / EventSource
+   5 s of the step, at least 3 ticks of its fetch / XHR / beacon / EventSource
    requests each follow the one before inside one step, as a timer, a
    retry (3 in a row) or a long-poll reconnect does, and not as a chain
    that fetches the next page as soon as the last one answered, or as
    batches fired one after another (requests fired together are one tick,
-   and a tick of more than 4 is a batch that repeats nothing). A fetch that each of
+   and two ticks of more than 4 in a row are batches that repeat nothing). A fetch that each of
    the crawler's clicks runs again repeats only across steps, so it is
    not a poll. `chatty-action` leaves out the requests to an endpoint the
    page was already polling when the step began (3 or more of the poll's

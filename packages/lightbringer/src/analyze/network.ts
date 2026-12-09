@@ -87,8 +87,9 @@ export interface SpanNetwork {
    * as a poll does (requests to it fired together, each started before the
    * first of the ones before it to end was over, are one tick; each tick
    * started after the one before was over, and 30 ms or more after it, or
-   * after one held open 1 s or more; a tick of more than 4 requests is a
-   * batch and repeats nothing), or 3 in a row that also count one request
+   * after a long-poll held open 1 s or more, or 30 ms or more after the last
+   * request of one that a slow request overlaps; two ticks of more than 4
+   * requests in a row are batches and repeat nothing), or 3 in a row that also count one request
    * refetched at once for the same URL (a retry loop), from 5 s before the span to 5 s after it, within its
    * document. A request that each step fires again only repeats across
    * steps (no step started between a repeat and the request it repeats),
@@ -520,28 +521,43 @@ function tickStep(t: Tick, stepOf: (t: number) => number): number {
   return stepOf(t.reqs[t.reqs.length - 1]!.startEpochMs) === step ? step : -1;
 }
 
-/** Whether some request of tick `t` was held open {@link LONG_POLL_MS} or more. */
-function tickLongPoll(t: Tick): boolean {
-  return t.reqs.some((r) => {
-    const over = r.endEpochMs ?? r.failedEpochMs;
-    return over != null && over - r.startEpochMs >= LONG_POLL_MS;
-  });
+/** When request `r` was over (finished, or failed / aborted), unknown while it runs. */
+function overOf(r: NetReq): number | undefined {
+  return r.endEpochMs ?? r.failedEpochMs;
+}
+
+/** Whether request `r` was held open {@link LONG_POLL_MS} or more. */
+function heldLong(r: NetReq): boolean {
+  const over = overOf(r);
+  return over != null && over - r.startEpochMs >= LONG_POLL_MS;
 }
 
 /**
  * How tick `t` repeats `prev`, as a request repeats the one before (see
  * {@link POLL_GAP_MS}): it starts after `prev` is over, and with a timer
- * between them or after a long-poll (`"timer"`), or, both being one request,
- * for the same URL at once (`"refetch"`). A tick of more than
- * {@link POLL_TICK_MAX_REQUESTS} is a batch and repeats nothing. Ticks of
- * several requests may differ in size and queries (a cursor, two timers that
- * now and then fire together), but refetched at once they are a loop, not a
- * timer.
+ * between them or after a long-poll, the request of `prev` that started last
+ * held open {@link LONG_POLL_MS} or more (`"timer"`), or, both being one
+ * request, for the same URL at once (`"refetch"`). When a slow request of
+ * `prev` is still open as `t` starts, or was held that long, it is one that
+ * took in the poll's next request (started while it was open), and `t`
+ * repeats `prev` with a timer when it starts {@link POLL_GAP_MS} after the
+ * request of `prev` that started last was over: one slow request costs a
+ * poll one repeat, not two. Two ticks of more than
+ * {@link POLL_TICK_MAX_REQUESTS} are batches and repeat nothing; a tick of a
+ * poll that a click's requests to the endpoint joined still repeats the
+ * poll's ticks around it. Ticks of several requests may differ in size and
+ * queries (a cursor, two timers that now and then fire together), but
+ * refetched at once they are a loop, not a timer.
  */
 function tickRepeats(prev: Tick, t: Tick): "timer" | "refetch" | undefined {
-  if (prev.over == null || t.reqs[0]!.startEpochMs < prev.over) return undefined;
-  if (prev.reqs.length > POLL_TICK_MAX_REQUESTS || t.reqs.length > POLL_TICK_MAX_REQUESTS) return undefined;
-  if (t.reqs[0]!.startEpochMs - prev.over >= POLL_GAP_MS || tickLongPoll(prev)) return "timer";
+  if (prev.reqs.length > POLL_TICK_MAX_REQUESTS && t.reqs.length > POLL_TICK_MAX_REQUESTS) return undefined;
+  const start = t.reqs[0]!.startEpochMs;
+  const last = prev.reqs[prev.reqs.length - 1]!;
+  const lastOver = overOf(last);
+  const done = prev.over != null && start >= prev.over;
+  if (done && (start - prev.over! >= POLL_GAP_MS || heldLong(last))) return "timer";
+  if ((!done || prev.reqs.some(heldLong)) && lastOver != null && start - lastOver >= POLL_GAP_MS) return "timer";
+  if (!done) return undefined;
   if (prev.reqs.length === 1 && t.reqs.length === 1 && prev.reqs[0]!.url === t.reqs[0]!.url) return "refetch";
   return undefined;
 }
@@ -558,8 +574,8 @@ function tickRepeats(prev: Tick, t: Tick): "timer" | "refetch" | undefined {
  * own start always among them), so no step began between a request and the
  * one it repeats. A timer repeats many times inside one 2 s step; a fetch
  * that each of the crawler's clicks runs again repeats only across them, and
- * that is the steps', not a poll. A batch of more than
- * {@link POLL_TICK_MAX_REQUESTS} repeats nothing, so batches fired one after
+ * that is the steps', not a poll. Two batches of more than
+ * {@link POLL_TICK_MAX_REQUESTS} in a row repeat nothing, so batches fired one after
  * another are a waterfall, not a poll, and so are small ones fired as soon
  * as the last one answered, while a timer that fetches two things at once
  * each time is one, and so is one that now and then fetches a follow-up or
@@ -626,7 +642,7 @@ function pollingAround(
     // unrelated request or a follow-up fetch between two ticks does not hide
     // the poll; and its longest unbroken run of repeats of any kind, so a URL
     // refetched at once over and over (a retry loop, a long-poll) is a poll
-    // but a few URLs fetched twice each are not. A batch repeats nothing.
+    // but a few URLs fetched twice each are not. Two batches repeat nothing.
     const steps = new Map<number, { timer: number; run: number; longest: number; members: Set<Tick> }>();
     for (let i = 1; i < ticks.length; i++) {
       const prev = ticks[i - 1]!;
@@ -643,7 +659,8 @@ function pollingAround(
       if (how === "timer") st.timer += 1;
       st.run += 1;
       st.longest = Math.max(st.longest, st.run);
-      st.members.add(prev).add(t);
+      // A batch's requests are no poll's: they do not make its rate.
+      for (const m of [prev, t]) if (m.reqs.length <= POLL_TICK_MAX_REQUESTS) st.members.add(m);
     }
     for (const s of steps.values()) {
       if (s.timer < POLL_MIN_REQUESTS && s.longest < POLL_MIN_REQUESTS) continue;

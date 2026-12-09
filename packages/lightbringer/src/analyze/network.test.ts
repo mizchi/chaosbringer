@@ -547,6 +547,49 @@ describe("buildSpanNetwork: a poll whose ticks vary", () => {
     expect(polled(gql, steps).all).toBe(true);
   });
 
+  it("keeps a poll that one slow request to its endpoint overlaps in each step", () => {
+    const steps = range(8).map((s) => s * 2000);
+    // Every 500 ms, and a click's 1 s query of the same path in every 2 s step.
+    for (const slow of [1000, 1500]) {
+      const stats = [
+        ...range(32).map((i) => req(`${O}/api/stats?range=live&t=${i}`, 50 + i * 500)),
+        ...steps.map((s) => req(`${O}/api/stats?range=year`, s + 100, slow)),
+      ];
+      const net = buildSpanNetwork(span, stats, "127.0.0.1", [0], steps);
+      expect(net.requests.filter((r) => r.url.includes("live")).every((r) => r.polled)).toBe(true);
+    }
+    // One of a step's five poll requests delayed past two of the next.
+    const delayed = (at: number, ms: number) =>
+      range(5).map((i) => req(`${O}/api/status?t=${i}`, 10_000 + i * 500, i === at ? ms : 50));
+    for (const reqs of [delayed(1, 1700), delayed(0, 3000)]) {
+      const net = buildSpanNetwork({ startEpochMs: 10_000, endEpochMs: 12_500 }, reqs, "127.0.0.1", [], []);
+      expect(net.requests.every((r) => r.polled)).toBe(true);
+      expect(net.foregroundWaves).toBe(0);
+    }
+  });
+
+  it("keeps a poll whose tick a click's requests to its endpoint join", () => {
+    const steps = range(8).map((s) => s * 2000);
+    for (const [k, c] of [[3, 2], [2, 3], [4, 1]] as const) {
+      const w = [
+        ...range(32).flatMap((i) => range(k).map((j) => req(`${O}/api/w?id=${j}&t=${i}`, 50 + i * 500 + j, 30))),
+        ...steps.flatMap((s) => range(c).map((j) => req(`${O}/api/w?click=${j}`, s + 552 + j, 30))),
+      ];
+      const net = buildSpanNetwork(span, w, "127.0.0.1", [0], steps);
+      expect(net.requests.filter((r) => r.url.includes("id=")).every((r) => r.polled)).toBe(true);
+    }
+  });
+
+  it("does not read a slow request and a late one chained at once as a long-poll", () => {
+    // Each pair: a 1.2 s request, and a short one that ends with it; the next pair at once.
+    const pairs = range(4).flatMap((i) => [
+      req(`${O}/api/p?a=${i}`, i * 1205, 1200),
+      req(`${O}/api/p?b=${i}`, i * 1205 + 1150, 50),
+    ]);
+    const net = buildSpanNetwork({ startEpochMs: 0, endEpochMs: 4820 }, pairs, "127.0.0.1", [], []);
+    expect(net.requests.some((r) => r.polled)).toBe(false);
+  });
+
   it("keeps a short poll whose response is now and then slower than two intervals", () => {
     // Every 100 ms, 40 ms each but 250 ms every 4th: 92.5 ms on average.
     const spiky = range(60).map((i) => req(`${O}/s?t=${i}`, 6000 + i * 100, i % 4 ? 40 : 250));
