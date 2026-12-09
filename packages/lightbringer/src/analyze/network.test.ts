@@ -277,9 +277,7 @@ describe("buildSpanNetwork: a page that does not poll", () => {
     expect(net.waves).toBe(7);
     expect(net.foregroundWaves).toBeUndefined();
     expect(net.requests.some((r) => r.polled)).toBe(false);
-    // Without the step starts, the steps' refetches are one stretch: a poll,
-    // the chain's and /api/user's pair alike (a tick of two, like two widgets
-    // on one timer).
+    // Without the step starts, the steps' refetches are one stretch: a poll.
     expect(buildSpanNetwork(load, reqs, "127.0.0.1", [0]).foregroundWaves).toBe(1);
   });
 
@@ -306,10 +304,10 @@ describe("buildSpanNetwork: a page that does not poll", () => {
     expect(pollNet.backgroundRequests).toBe(20);
     expect(pollNet.requests.every((r) => r.polled)).toBe(true);
     // A burst before the span to the polled endpoint does not raise the poll's rate:
-    // 49 / 5 s × 2 s + 1 = 21 of the span's 50 (the burst takes in the poll
-    // request it overlaps, and is no tick), not (50 + 30) / 5 s × 2 s + 1 = 33.
+    // (50 + 1) / 5 s × 2 s + 1 = 22 of the span's 50 (the next poll repeats the
+    // burst's last request), not (50 + 30) / 5 s × 2 s + 1 = 33.
     const reqs = [...poll, ...burst(() => `${O}/graphql`, 7000, 30), ...burst(() => `${O}/graphql`, 10_500, 30)];
-    expect(buildSpanNetwork(span, reqs, "127.0.0.1", [0], steps).backgroundRequests).toBe(21);
+    expect(buildSpanNetwork(span, reqs, "127.0.0.1", [0], steps).backgroundRequests).toBe(22);
   });
 });
 
@@ -449,7 +447,7 @@ describe("buildSpanNetwork: polling stops at a navigation", () => {
 // A tick of a poll is not always the same: its queries change (a cursor, a
 // cache-buster), its size changes, a slow cycle or an unrelated request to
 // the endpoint overlaps one, two timers on one endpoint now and then fire
-// together. None of these is a batch, so none of them breaks the run.
+// together. None of these is a batch, so the poll still repeats.
 describe("buildSpanNetwork: a poll whose ticks vary", () => {
   const O = "http://127.0.0.1";
   const req = (url: string, start: number, ms = 20): NetReq => ({
@@ -633,5 +631,76 @@ describe("buildSpanNetwork: a poll whose ticks vary", () => {
     // A single URL refetched at once is still a poll (a retry loop).
     const one = range(5).map((i) => req(`${O}/api/items?id=1`, 1010 + i * 22));
     expect(buildSpanNetwork(click, one, "127.0.0.1", [0], [0, 1000]).requests.every((r) => r.polled)).toBe(true);
+  });
+});
+
+// A poll's requests pair up one by one, as each repeats the one before: a
+// request of the endpoint that overlaps one of the poll's, a few fired at
+// once, or a step that starts while one is still open costs the poll no
+// more than the one pair it breaks.
+describe("buildSpanNetwork: a poll's requests repeat one by one", () => {
+  const O = "http://127.0.0.1";
+  const req = (url: string, start: number, end?: number): NetReq => ({
+    url, type: "Fetch", startMono: 0, startEpochMs: start, endEpochMs: end, encoded: 100,
+  });
+  const at = (path: string, list: Array<[string, number, number?]>) => list.map(([q, s, e]) => req(`${O}${path}${q}`, s, e));
+  const polledIn = (span: { startEpochMs: number; endEpochMs: number }, reqs: NetReq[], steps: number[]) =>
+    buildSpanNetwork(span, reqs, "127.0.0.1", [], steps);
+  const span = { startEpochMs: 0, endEpochMs: 2000 };
+
+  it("measures the gap from the end of the request that started last", () => {
+    // ?d starts inside ?c and ends 90 ms before ?e starts: a timer between them.
+    const reqs = at("/s", [["?a", 100, 150], ["?b", 400, 450], ["?c", 700, 800], ["?d", 702, 720], ["?e", 810, 850]]);
+    expect(polledIn(span, reqs, [0]).requests.every((r) => r.polled)).toBe(true);
+    const x = at("/api/x", [["", 0, 50], ["", 200, 250], ["", 400, 500], ["", 405, 450], ["", 520, 560]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1000 }, x, [0]).requests.every((r) => r.polled)).toBe(true);
+  });
+
+  it("counts a same-URL refetch next to two requests fired together", () => {
+    const reqs = at("/s", [["", 100, 150], ["", 400, 450], ["", 455, 500], ["", 455, 480], ["", 800, 850]]);
+    expect(polledIn(span, reqs, [0]).requests.every((r) => r.polled)).toBe(true);
+    const x = at("/api/x", [["", 0, 50], ["", 200, 250], ["", 400, 500], ["", 410, 490], ["", 500, 560]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1000 }, x, [0]).requests.every((r) => r.polled)).toBe(true);
+    // Both at once, on a GraphQL endpoint.
+    const gql = at("/graphql", [["", 176, 521], ["", 521, 866], ["", 870, 1116], ["", 1037, 1067], ["", 1127, 1180]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1164 }, gql, [0]).requests.every((r) => r.polled)).toBe(true);
+  });
+
+  it("keeps a poll whose slow request is open as a step starts", () => {
+    // The poll's last request before the step is still running as the click's starts.
+    const reqs = at("/s", [["", -2000, -1900], ["", -1500, -1400], ["", -1000, -900], ["", -500, 100], ["", 50, 80]]);
+    const net = polledIn({ startEpochMs: 0, endEpochMs: 400 }, reqs, [0, 400]);
+    expect(net.requests.every((r) => r.polled)).toBe(true);
+    expect(net.backgroundRequests).toBe(1);
+    const x = at("/api/x", [["", 0, 50], ["", 200, 250], ["", 400, 450], ["", 600, 700], ["", 650, 700]]);
+    const net2 = polledIn({ startEpochMs: 650, endEpochMs: 1500 }, x, []);
+    expect(net2.requests.every((r) => r.polled)).toBe(true);
+    expect(net2.backgroundRequests).toBe(1);
+  });
+
+  it("adds a poll's timer repeats and refetches, in a row or not", () => {
+    const mixed = at("/s", [["", 100, 200], ["", 210, 250], ["?b", 300, 310], ["", 320, 400], ["", 410, 450]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1000 }, mixed, [0]).requests.every((r) => r.polled)).toBe(true);
+    const query = at("/api/x", [["?a", 0, 50], ["?a", 200, 250], ["?b", 260, 300], ["?b", 500, 550], ["?b", 550, 600]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1000 }, query, [0]).requests.every((r) => r.polled)).toBe(true);
+    // A request still running breaks the run, not the poll.
+    const open = at("/api/x", [["", 0, 50], ["", 200, 250], ["", 250], ["", 500, 550], ["", 700, 750]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1000 }, open, [0]).requests.some((r) => r.polled)).toBe(true);
+    const loop = at("/api/x", [["", 0, 50], ["", 50, 100], ["", 100], ["", 300, 350], ["", 350, 400]]);
+    expect(polledIn({ startEpochMs: 0, endEpochMs: 1000 }, loop, [0]).requests.some((r) => r.polled)).toBe(true);
+  });
+
+  it("does not read batches of five or ten as a poll, whatever the gap between them", () => {
+    const doc = req(`${O}/`, 0, 15);
+    for (const size of [5, 10]) {
+      for (const gap of [2, 40, 100]) {
+        const batches = Array.from({ length: 4 }, (_, b) =>
+          Array.from({ length: size }, (_, i) => req(`${O}/api/items?b=${b}&i=${i}`, 20 + b * (20 + gap), 40 + b * (20 + gap))),
+        ).flat();
+        const net = buildSpanNetwork({ startEpochMs: 0, endEpochMs: 5000 }, [doc, ...batches], "127.0.0.1", [0]);
+        expect(net.requests.some((r) => r.polled)).toBe(false);
+        expect(net.foregroundWaves).toBeUndefined();
+      }
+    }
   });
 });

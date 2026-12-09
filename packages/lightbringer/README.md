@@ -75,20 +75,18 @@ Per **span** (one `perf.measure(name, action)` region):
   A page that polls puts a request in every span. To tell a span's own
   requests from the poll's, an endpoint (origin + path, query dropped) is
   polled around a span when, from 5 s before the span to 5 s after it, at
-  least 3 ticks of its fetch / XHR / beacon / EventSource requests each
-  repeat the one before within one span (no span started between them). Requests fired together (each started before the first
-  of the ones before it to end was over: a timer's `Promise.all`, two
-  widgets on one timer, a slow cycle and the next) are one tick. A tick
-  repeats the one before when it started after that one was over, and
-  either 30 ms or more after it, or after a long-poll (its last request
-  held open 1 s or more). A tick that a slow request of the one before
-  overlaps repeats it when it started 30 ms or more after the last request
-  of that one was over, so one slow request costs the poll one repeat. One
-  request refetched at once for the same URL repeats too, but counts only
-  in a run of 3 repeats in a row, of any kind (a retry loop). A tick of
-  more than 4 requests is a batch, and two batches in a row repeat
-  nothing, so batches fired one after another, like small ones each fired
-  as soon as the last one answered, are a waterfall.
+  least 3 of its fetch / XHR / beacon / EventSource requests each repeat
+  the one before within one span (no span started between them): each
+  started after the one before was over, and either 30 ms or more after
+  it, for the same URL, or after one held open 1 s or more (a long-poll).
+  Two exceptions keep a page's own fetches from reading as a poll. A
+  request fired in a batch (more than 4 requests to the endpoint fired
+  together: each started before the first of the ones before it to end was
+  over) does not repeat the request of the batch before it, so batches
+  fired one after another are a waterfall, whatever the gap between them.
+  And a span whose repeats are all refetches at once, each of a different
+  URL (a few URLs each fetched twice), is no retry loop; one URL refetched
+  over and over, or refetches with a timer repeat among them, still are.
   A timer repeats many times inside a span; a fetch that each step runs
   again repeats only across steps, so it is not a poll.
   `backgroundRequests` is how many of the span's requests went to an
