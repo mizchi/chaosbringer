@@ -56,3 +56,13 @@ export type {
   SpanLayoutShift,
   SpanLayoutShiftSource,
 } from "./layout-shift";
+export { attributeInteraction, INTERACTION_SCRIPTS_MAX } from "./interaction";
+export type {
+  InteractionTiming,
+  AttributableLoaf,
+  EpochLoafScriptTiming,
+  InteractionScript,
+  InteractionBreakdown,
+  InteractionAttribution,
+  InteractionSubpart,
+} from "./interaction";

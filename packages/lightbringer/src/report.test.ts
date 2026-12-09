@@ -15,9 +15,9 @@ const spanWith = (layoutShift?: SpanReport["layoutShift"]): SpanReport =>
     ...(layoutShift ? { layoutShift } : {}),
   }) as unknown as SpanReport;
 
-const printed = (spans: SpanReport[]) => {
+const printed = (spans: SpanReport[], vitals: PerfReport["vitals"] = {}) => {
   const report = {
-    title: "t", url: "http://x/", vitals: {}, spans, appSpans: [],
+    title: "t", url: "http://x/", vitals, spans, appSpans: [],
     network: { totalRequests: 0, totalEncodedKB: 0, fromCacheCount: 0, thirdParty: { requestCount: 0, encodedKB: 0, byDomain: [] } },
   } as unknown as PerfReport;
   const spy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -56,5 +56,48 @@ describe("BUDGET_METRIC.layoutShift", () => {
   it("reads the span's layoutShift score, undefined when unmeasured", () => {
     expect(BUDGET_METRIC.layoutShift(spanWith({ score: 0.2, count: 1, inputExcludedCount: 0, maxValue: 0.2, sources: [] }))).toBe(0.2);
     expect(BUDGET_METRIC.layoutShift(spanWith())).toBeUndefined();
+  });
+});
+
+describe("logSummary's lcp line", () => {
+  it("names the LCP element from attribution.target (web-vitals 5+ name)", () => {
+    const out = printed([], { LCP: { value: 900, rating: "good", attribution: { timeToFirstByte: 100, resourceLoadDelay: 0, resourceLoadDuration: 0, elementRenderDelay: 800, target: "img#hero" } } });
+    expect(out).toMatch(/lcp ttfb=100 .*<img#hero>/);
+  });
+  it("still names it from a saved report's element", () => {
+    const out = printed([], { LCP: { value: 900, rating: "good", attribution: { timeToFirstByte: 100, elementRenderDelay: 800, element: "h1" } } });
+    expect(out).toContain("<h1>");
+  });
+});
+
+describe("logSummary's interaction culprit", () => {
+  const base = { count: 1, maxDurationMs: 216, type: "click", inputDelayMs: 1, processingMs: 201, presentationMs: 14 };
+  const withInteraction = (interaction: SpanReport["interaction"]) => ({ ...spanWith(), interaction }) as SpanReport;
+
+  it("prints the culprit script and the split under the inp line", () => {
+    const out = printed([withInteraction({
+      ...base,
+      scripts: [{ source: "http://localhost:5173/slow-click.js", function: "slowClickHandler", invoker: "BUTTON#slow.onclick", invokerType: "event-listener", intersectingMs: 200, forcedLayoutMs: 3, pauseMs: 0, subpart: "processing-duration" }],
+      breakdown: { scriptMs: 197, styleAndLayoutMs: 9, paintMs: 8, unattributedMs: 2 },
+    })]);
+    expect(out).toMatch(/↳ culprit event-listener \/slow-click\.js:slowClickHandler 200ms in processing-duration \(layout 3ms\)/);
+    expect(out).toMatch(/↳ split\s+script 197 \/ layout 9 \/ paint 8 \/ other 2ms/);
+    expect(out.indexOf("↳ culprit")).toBeGreaterThan(out.indexOf("click=216ms"));
+  });
+
+  it("says when the culprit is outside its frame's 5 longest scripts", () => {
+    const out = printed([withInteraction({ ...base, scripts: [{ intersectingMs: 30, forcedLayoutMs: 0, pauseMs: 0, subpart: "input-delay" }], breakdown: { scriptMs: 30, styleAndLayoutMs: 0, paintMs: 0, unattributedMs: 186 } })]);
+    expect(out).toContain("↳ culprit script (outside its frame's 5 longest scripts) 30ms in input-delay");
+  });
+
+  it("falls back to \"script\" when the collector gave an empty invokerType", () => {
+    const out = printed([withInteraction({ ...base, scripts: [{ source: "http://x/a.js", function: "f", invoker: "", invokerType: "", intersectingMs: 30, forcedLayoutMs: 0, pauseMs: 0, subpart: "input-delay" }], breakdown: { scriptMs: 30, styleAndLayoutMs: 0, paintMs: 0, unattributedMs: 186 } })]);
+    expect(out).toContain("↳ culprit script /a.js:f 30ms in input-delay");
+  });
+
+  it("prints neither line for an interaction without attribution", () => {
+    const out = printed([withInteraction(base)]);
+    expect(out).toMatch(/inp\s+click=216ms/);
+    expect(out).not.toMatch(/↳ culprit|↳ split/);
   });
 });

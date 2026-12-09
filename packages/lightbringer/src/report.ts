@@ -88,7 +88,7 @@ export function buildSpanReport(
     render,
     memory: s.memory,
     ...(navigations > 0 ? { navigations } : {}),
-    interaction: buildSpanInteraction(s, entries.events),
+    interaction: buildSpanInteraction(s, entries.events, entries.loaf),
     frames: buildSpanFrames(s, entries.frames),
     ...(entries.layoutShiftSupported
       ? { layoutShift: buildSpanLayoutShift(s, entries.layoutShifts ?? []) }
@@ -261,15 +261,17 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         resourceLoadDuration?: number;
         elementRenderDelay?: number;
         element?: string;
+        target?: string;
       }
     | undefined;
   if (lcpAttr && (lcpAttr.timeToFirstByte != null || lcpAttr.elementRenderDelay != null)) {
     const r = (n?: number) => round(n ?? 0);
+    const lcpTarget = lcpAttr.target ?? lcpAttr.element;
     lines.push(
       p.dim(
         `    lcp ttfb=${r(lcpAttr.timeToFirstByte)} / load-delay=${r(lcpAttr.resourceLoadDelay)}` +
           ` / load=${r(lcpAttr.resourceLoadDuration)} / render-delay=${r(lcpAttr.elementRenderDelay)}ms`,
-      ) + (lcpAttr.element ? `  ${p.dim(`<${String(lcpAttr.element).slice(0, 40)}>`)}` : ""),
+      ) + (lcpTarget ? `  ${p.dim(`<${String(lcpTarget).slice(0, 40)}>`)}` : ""),
     );
   }
   if (report.renderBlocking) {
@@ -358,6 +360,29 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
             (it.count > 1 ? p.dim(`  ${it.count} interactions`) : ""),
         ),
       );
+      // What made it slow (LoAF join): the longest in-window script, then the split.
+      const culprit = it.scripts?.[0];
+      if (culprit) {
+        let where = "(outside its frame's 5 longest scripts)";
+        if (culprit.source !== undefined) {
+          where = culprit.source ? shortenUrl(culprit.source) : "(no url)";
+          if (culprit.function) where += `:${culprit.function}`;
+        }
+        const extra = [
+          culprit.forcedLayoutMs > 0 ? `layout ${culprit.forcedLayoutMs}ms` : "",
+          culprit.pauseMs > 0 ? `pause ${culprit.pauseMs}ms` : "",
+        ].filter(Boolean).join(", ");
+        lines.push(
+          `      ${p.dim("↳ culprit")} ${p.cyan(`${culprit.invokerType || "script"} ${where} ${culprit.intersectingMs}ms in ${culprit.subpart}`)}` +
+            (extra ? p.dim(` (${extra})`) : ""),
+        );
+      }
+      if (it.breakdown) {
+        const b = it.breakdown;
+        lines.push(
+          `      ${p.dim("↳ split  ")} ${p.dim(`script ${b.scriptMs} / layout ${b.styleAndLayoutMs} / paint ${b.paintMs} / other ${b.unattributedMs}ms`)}`,
+        );
+      }
     }
     // only surface frames when there's actually a hitch (static spans sit at ~60fps)
     if (s.frames && (s.frames.droppedFrames > 0 || s.frames.longestFrameMs > 33)) {
