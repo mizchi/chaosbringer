@@ -83,10 +83,12 @@ export interface SpanNetwork {
   backgroundRequests?: number;
   /**
    * `waves` without the requests to endpoints polled around the span: ones
-   * with at least 3 requests in a row that each repeat the previous one as
-   * a poll does (each started after the one before was over, and either
-   * 30 ms or more after it, for the same URL, or after one held open 1 s or
-   * more; requests to it that overlap break the run) within one step, from 5 s before the span to 5 s after it, within its
+   * with at least 3 ticks in a row that each repeat the previous one as a
+   * poll does (requests to it that overlap are one tick; each tick started
+   * after the one before was over, and either 30 ms or more after it, for
+   * the same URL, or after one held open 1 s or more; a tick of 2 to 4
+   * requests repeats only one of the same URLs, and more at once break the
+   * run) within one step, from 5 s before the span to 5 s after it, within its
    * document. A request that each step fires again only repeats across
    * steps (no step started between a repeat and the request it repeats),
    * so it is not a poll.
@@ -493,18 +495,62 @@ const LONG_POLL_MS = 1000;
 const POLL_TYPES = new Set(["Fetch", "XHR", "Ping", "EventSource"]);
 
 /**
+ * The most requests one tick of a poll fires at once: a timer that fetches a
+ * few things together, or a few widgets on one timer. More at once is a
+ * page's batch, not a tick.
+ */
+const POLL_TICK_MAX_REQUESTS = 4;
+
+/** Requests to one endpoint that overlap, and when the last of them was over. */
+interface Tick {
+  reqs: NetReq[];
+  over: number | undefined;
+}
+
+/** The step a tick started and ended in, or -1 when a step began inside it. */
+function tickStep(t: Tick, stepOf: (t: number) => number): number {
+  const step = stepOf(t.reqs[0]!.startEpochMs);
+  return stepOf(t.reqs[t.reqs.length - 1]!.startEpochMs) === step ? step : -1;
+}
+
+const urlsOf = (t: Tick): string => t.reqs.map((r) => r.url).sort().join("\n");
+
+/**
+ * Whether tick `t` repeats `prev`: it starts after `prev` is over, and with a
+ * timer between them, or for the same URL, or after a long-poll. A tick of
+ * more than one request repeats only a tick of the same URLs (a timer's
+ * `Promise.all` fetches the same things each time; dependent batches fetch
+ * the next ones).
+ */
+function tickRepeats(prev: Tick, t: Tick): boolean {
+  if (prev.over == null || t.reqs[0]!.startEpochMs < prev.over) return false;
+  if (prev.reqs.length > POLL_TICK_MAX_REQUESTS || t.reqs.length > POLL_TICK_MAX_REQUESTS) return false;
+  const sameUrls = urlsOf(prev) === urlsOf(t);
+  if (prev.reqs.length > 1 || t.reqs.length > 1) {
+    if (!sameUrls) return false;
+  }
+  return (
+    t.reqs[0]!.startEpochMs - prev.over >= POLL_GAP_MS ||
+    sameUrls ||
+    prev.over - prev.reqs[0]!.startEpochMs >= LONG_POLL_MS
+  );
+}
+
+/**
  * The span's look-around: the endpoints polled around it, and per polled
  * endpoint its poll's requests in the window before the span (with the
  * earliest of them). An endpoint is polled when, from the window before the
  * span to the window after it, {@link POLL_MIN_REQUESTS} or more of its
- * requests in a row each repeat the previous one (see {@link POLL_GAP_MS})
+ * ticks (requests to it that overlap) in a row each repeat the previous one
+ * (see {@link tickRepeats})
  * within one step: between two step starts (`stepStarts`, the span's own start always
  * among them), so no step began between a request and the one it repeats.
  * A timer repeats many times inside one 2 s step; a fetch that each of the
  * crawler's clicks runs again repeats only across them, and that is the
- * steps', not a poll. In a row: requests to the endpoint that overlap (a
- * batch fired at once) break the run, so dependent batches, each fired a
- * moment after the last one answered, are a waterfall, not a poll. The windows stop at a navigation: a poll belongs to its
+ * steps', not a poll. In a row: a tick that does not repeat the last one
+ * breaks the run, so dependent batches, each fired a moment after the last
+ * one answered and fetching the next things, are a waterfall, not a poll,
+ * while a timer that fetches two things at once each time is one. The windows stop at a navigation: a poll belongs to its
  * document, and the requests of the page before a load, or of the next page
  * a click loaded, are not this one's. A span that loaded a document has no
  * "before" of its own.
@@ -545,25 +591,29 @@ function pollingAround(
   for (const [k, list] of byEndpoint) {
     if (list.length <= POLL_MIN_REQUESTS) continue;
     list.sort((a, b) => a.startEpochMs - b.startEpochMs);
-    // Per step: its runs of repeats, each request repeating the one before
-    // it. Any pair that is not a repeat ends the run (a batch fired at once
-    // overlaps itself), so batches fired one after another, each with a gap
-    // before the next, make runs of one, not a poll.
-    const steps = new Map<number, Array<NetReq[]>>();
-    let run: NetReq[] | undefined;
-    for (let i = 1; i < list.length; i++) {
-      const prev = list[i - 1]!;
-      const r = list[i]!;
-      const step = stepOf(r.startEpochMs);
-      const prevOver = prev.endEpochMs ?? prev.failedEpochMs;
-      const repeats =
-        stepOf(prev.startEpochMs) === step &&
-        prevOver != null &&
-        r.startEpochMs >= prevOver &&
-        (r.startEpochMs - prevOver >= POLL_GAP_MS ||
-          r.url === prev.url ||
-          prevOver - prev.startEpochMs >= LONG_POLL_MS);
-      if (!repeats) {
+    // The endpoint's ticks: requests to it that overlap are one tick (a
+    // timer that fires two requests at once, two widgets on one timer). A
+    // request still running when the report was built ends its tick, which
+    // then repeats into nothing.
+    const ticks: Tick[] = [];
+    for (const r of list) {
+      const over = r.endEpochMs ?? r.failedEpochMs;
+      const last = ticks[ticks.length - 1];
+      if (last && last.over != null && r.startEpochMs < last.over) {
+        last.reqs.push(r);
+        last.over = over == null ? undefined : Math.max(last.over, over);
+      } else ticks.push({ reqs: [r], over });
+    }
+    // Per step: its runs of repeats, each tick repeating the one before it.
+    // Any pair that is not a repeat ends the run, so batches fired one
+    // after another, each different from the last, are not a poll.
+    const steps = new Map<number, Array<Tick[]>>();
+    let run: Tick[] | undefined;
+    for (let i = 1; i < ticks.length; i++) {
+      const prev = ticks[i - 1]!;
+      const t = ticks[i]!;
+      const step = tickStep(prev, stepOf);
+      if (!(step >= 0 && tickStep(t, stepOf) === step && tickRepeats(prev, t))) {
         run = undefined;
         continue;
       }
@@ -573,16 +623,16 @@ function pollingAround(
         if (runs) runs.push(run);
         else steps.set(step, [run]);
       }
-      run.push(r);
+      run.push(t);
     }
     for (const runs of steps.values()) {
-      // A run of n requests is n - 1 repeats.
+      // A run of n ticks is n - 1 repeats.
       const poll = runs.filter((run) => run.length - 1 >= POLL_MIN_REQUESTS);
       if (poll.length === 0) continue;
       polled.add(k);
       // Only the poll's own requests make its rate before the span: a load's
       // parallel burst to the endpoint, or an earlier click's, is no poll.
-      for (const r of poll.flat()) {
+      for (const r of poll.flat().flatMap((t) => t.reqs)) {
         if (r.startEpochMs >= span.startEpochMs) continue;
         const b = before.get(k);
         if (b) {

@@ -51,7 +51,9 @@ chaosbringer scan --url https://staging.example.com --max-pages 30 \
    requests in a row each follow the one before inside one step, as a
    timer, a retry or a long-poll reconnect does, and not as a chain that
    fetches the next page as soon as the last one answered, or as batches
-   fired at once one after another (overlapping requests break the run). A fetch that each of
+   fired at once one after another, each fetching the next things
+   (overlapping requests are one tick, which repeats only a tick of the
+   same URLs, and more than 4 at once break the run). A fetch that each of
    the crawler's clicks runs again repeats only across steps, so it is
    not a poll. `chatty-action` leaves out the requests to an endpoint the
    page was already polling when the step began (3 or more of the poll's

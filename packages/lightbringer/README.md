@@ -75,11 +75,13 @@ Per **span** (one `perf.measure(name, action)` region):
   A page that polls puts a request in every span. To tell a span's own
   requests from the poll's, an endpoint (origin + path, query dropped) is
   polled around a span when, from 5 s before the span to 5 s after it, at
-  least 3 of its fetch / XHR / beacon / EventSource requests in a row each
-  repeat the one before within one span (no span started between them):
-  each started after the one before was over, and either 30 ms or more
-  after it, for the same URL, or after one held open 1 s or more (a
-  long-poll). Requests to it that overlap (a batch fired at once) break
+  least 3 ticks in a row of its fetch / XHR / beacon / EventSource
+  requests (requests to it that overlap are one tick) each repeat the one
+  before within one span (no span started between them): each started
+  after the one before was over, and either 30 ms or more after it, for
+  the same URL, or after one held open 1 s or more (a long-poll). A tick of
+  2 to 4 requests (a timer's `Promise.all`, two widgets on one timer)
+  repeats only a tick of the same URLs, and more at once (a batch) breaks
   the run, so dependent batches fired one after another are a waterfall.
   A timer repeats many times inside a span; a fetch that each step runs
   again repeats only across steps, so it is not a poll.
