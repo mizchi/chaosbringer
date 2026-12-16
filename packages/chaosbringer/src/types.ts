@@ -6,6 +6,7 @@ import type {
   BudgetMetric,
   DocumentReport,
   MemoryTrend,
+  NetworkAdvice,
   PaintWaitRecord,
   SpanReport,
   VitalSample,
@@ -694,6 +695,14 @@ export interface PagePerfSummary {
     fromCacheCount: number;
     /** Present only when some request went to another registrable domain. */
     thirdParty?: { requestCount: number; encodedKB: number };
+    /**
+     * lightbringer's network optimisation advice for the page (preconnect,
+     * HTTP/2, cache lifetime, compression, redirects, server wait), from the
+     * response facts CDP reported; each keeps its first `PERF_PAGE_LIST_CAP`
+     * urls. Absent when there was none. The sidecar also has the per-origin
+     * stats (`networkAudit.origins`).
+     */
+    advice?: NetworkAdvice[];
   };
   /**
    * Image weight and lightbringer's media flags, read from the final document

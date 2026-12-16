@@ -4,6 +4,7 @@
 
 ### Features
 
+* **Network advice in `scan`.** The clean crawl's per-page `perfPage.network.advice` carries lightbringer's network audit, and `scan` reports it as seven perf rules located by origin: `missing-preconnect`, `http1-origin`, `lcp-low-priority`, `weak-cache-policy`, `uncompressed-response`, `redirect-hop` and `slow-server-response`, each with the measured cost the fix would remove. An origin counts once across pages, by its worst page. See [scan.md](https://github.com/mizchi/chaosbringer/blob/main/docs/recipes/scan.md#network-advice). `pnpm scan-check` now flags `redirect-chain`, `no-early-flush` and `lcp-lazy-hero`, which it missed on localhost, and their fixed variants stay clean.
 * **`layoutShift` in perf budgets and regress.** `perfBudgets` accepts lightbringer's new per-span `layoutShift` (the span's sum of non-input layout shifts, not CLS), and budget messages print it at up to four decimals. `chaosbringer perf regress` compares `layoutShift.score` with a crawl floor of 0.05; baselines crawled before this have no `layoutShift` and are not compared on it.
 
 ## [0.15.0](https://github.com/mizchi/chaosbringer/compare/chaosbringer-v0.14.0...chaosbringer-v0.15.0) (2026-11-02)
