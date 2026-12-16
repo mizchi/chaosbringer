@@ -4,6 +4,7 @@ import { BUDGET_METRIC, type PerfReport, type SpanReport } from "./report-types"
 import type { AccumulatedEntries } from "./accumulator";
 import type { RawSpan } from "./controller";
 import type { NetReq } from "./analyze/network";
+import type { NetworkAdviceKind } from "./analyze/network-audit";
 
 const spanWith = (layoutShift?: SpanReport["layoutShift"]): SpanReport =>
   ({
@@ -345,6 +346,47 @@ describe("buildReport's networkFindings", () => {
   it("is absent when nothing was found", () => {
     const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
     expect(report).not.toHaveProperty("networkFindings");
+  });
+});
+
+describe("buildReport's networkAudit", () => {
+  it("audits the responses of the run, with the request findings as advice", () => {
+    const reqs = oldShapeReqs();
+    reqs[0] = { ...reqs[0]!, status: 200, protocol: "http/1.1", contentEncoding: "gzip" };
+    reqs[1] = { ...reqs[1]!, status: 200, protocol: "http/1.1", initialPriority: "Low", priority: "Low" };
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], reqs);
+    expect(report.networkAudit?.origins.map((o) => [o.origin, o.requestCount])).toEqual([["http://x.test", 2]]);
+    expect(report.networkAudit?.advice.map((a) => a.kind).sort()).toEqual(["cache-policy", "lcp-priority"]);
+  });
+
+  it("is absent when no response was recorded", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    expect(report).not.toHaveProperty("networkAudit");
+  });
+});
+
+describe("logSummary's network advice", () => {
+  const advice = (kind: NetworkAdviceKind, ms: number, kb: number) => ({
+    kind, origin: "https://cdn.test", requestCount: 2, ms, kb, urls: ["https://cdn.test/a.js", "https://cdn.test/b.js"],
+  });
+
+  it("prints the advice the request findings do not already print", () => {
+    const out = printed([], {
+      networkAudit: {
+        origins: [],
+        advice: [advice("server-wait", 1400, 0), advice("preconnect", 180, 12), advice("compression", 0, 64.5), advice("http2", 300, 0), advice("lcp-priority", 0, 80)],
+      },
+    });
+    expect(out).toContain("  network advice");
+    expect(out).toContain("    server-wait   https://cdn.test  1400ms  2 reqs  /a.js");
+    expect(out).toContain("    preconnect    https://cdn.test  180ms 12KB  2 reqs  /a.js");
+    expect(out).toContain("    compression   https://cdn.test  64.5KB  2 reqs  /a.js");
+    expect(out).not.toContain("http2");
+    expect(out).not.toContain("lcp-priority");
+  });
+
+  it("prints nothing without advice", () => {
+    expect(printed([], { networkAudit: { origins: [], advice: [] } })).not.toContain("network advice");
   });
 });
 

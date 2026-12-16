@@ -62,7 +62,7 @@ export class NetworkRecorder {
           timestamp: number;
           wallTime: number;
           initiator?: CdpInitiator;
-          redirectResponse?: unknown;
+          redirectResponse?: CdpRedirectResponse;
         };
         // A redirect re-sends the same requestId: the chain is one request
         // (its last hop), as it always was. Only its first hop's URL and
@@ -79,6 +79,15 @@ export class NetworkRecorder {
         if (initialPriority) r.initialPriority = initialPriority;
         if (p.request.initialPriority) r.priority = p.request.initialPriority;
         if (prev) r.firstUrl = prev.firstUrl ?? prev.url;
+        // A hop the browser made up without asking the server (an HSTS
+        // upgrade to https) made no round trip: it is not counted.
+        if (prev) {
+          const count = (prev.redirectCount ?? 0) + (isInternalRedirect(p.redirectResponse!) ? 0 : 1);
+          if (count > 0) {
+            r.redirectCount = count;
+            r.redirectMs = (prev.redirectMs ?? 0) + (p.timestamp - prev.startMono) * 1000;
+          }
+        }
         this.reqs.set(key(scope, p.requestId), r);
         if (r.type === "Document") this.documents.set(p.requestId, r);
         return;
@@ -95,6 +104,8 @@ export class NetworkRecorder {
             serviceWorkerResponseSource?: string;
             protocol?: string;
             connectionReused?: boolean;
+            connectionId?: number;
+            status?: number;
             timing?: CdpResourceTiming;
             headers?: Record<string, unknown>;
           };
@@ -111,6 +122,8 @@ export class NetworkRecorder {
           r.fromCache = true;
         if (p.response?.protocol) r.protocol = p.response.protocol;
         if (p.response?.connectionReused) r.connectionReused = true;
+        if (p.response?.status !== undefined) r.status = p.response.status;
+        if (p.response?.connectionId !== undefined) r.connectionId = p.response.connectionId;
         // A memory-cache hit's responseReceived carries the original load's
         // timing; any timing that starts before this request did is stale.
         if (
@@ -122,6 +135,7 @@ export class NetworkRecorder {
         if (p.response && this.headersFromThisRun(r, p.response)) {
           const serverTiming = parseServerTiming(p.response?.headers);
           if (serverTiming.length > 0) r.serverTiming = serverTiming;
+          Object.assign(r, deliveryHeaders(p.response.headers));
         }
         return;
       }
@@ -207,6 +221,36 @@ export class NetworkRecorder {
 function key(scope: string, requestId: string): string {
   // sessionIds and requestIds never contain a space
   return `${scope} ${requestId}`;
+}
+
+/** The fields of a `requestWillBeSent.redirectResponse` read here. */
+interface CdpRedirectResponse {
+  statusText?: string;
+  headers?: Record<string, unknown>;
+}
+
+/** A redirect Chrome made without asking the server: an HSTS upgrade, an extension's rewrite. */
+function isInternalRedirect(res: CdpRedirectResponse): boolean {
+  if (res.statusText === "Internal Redirect") return true;
+  return Object.keys(res.headers ?? {}).some((k) => k.toLowerCase() === "non-authoritative-reason");
+}
+
+/** The caching and compression headers the network audit reads, values lowercased. */
+function deliveryHeaders(
+  headers: Record<string, unknown> | undefined,
+): Pick<NetReq, "contentEncoding" | "cacheControl" | "cacheExpires" | "cacheValidator"> {
+  const h = new Map<string, string>();
+  for (const [k, v] of Object.entries(headers ?? {})) {
+    if (typeof v === "string") h.set(k.toLowerCase(), v.toLowerCase());
+  }
+  const contentEncoding = h.get("content-encoding");
+  const cacheControl = h.get("cache-control");
+  return {
+    ...(contentEncoding !== undefined ? { contentEncoding } : {}),
+    ...(cacheControl !== undefined ? { cacheControl } : {}),
+    ...(h.has("expires") ? { cacheExpires: true as const } : {}),
+    ...(h.has("etag") || h.has("last-modified") ? { cacheValidator: true as const } : {}),
+  };
 }
 
 const NETWORK_EVENTS = [

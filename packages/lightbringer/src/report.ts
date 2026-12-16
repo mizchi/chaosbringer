@@ -15,6 +15,7 @@ import {
 } from "./analyze/render";
 import { buildSpanLayoutShift } from "./analyze/layout-shift";
 import { buildNetworkFindings } from "./analyze/request-findings";
+import { auditNetwork } from "./analyze/network-audit";
 import { buildTrends } from "./analyze/memory";
 import type { CoverageReport } from "./analyze/coverage";
 import {
@@ -159,6 +160,7 @@ export function buildReport(
   const vitals = toVitalSamples(last?.vitals ?? {});
   const lcpUrl = vitals.LCP?.attribution.url;
   const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined, last?.timeOrigin, spans);
+  const networkAudit = auditNetwork(reqs, networkFindings);
 
   const { longTasks, loaf } = entries;
   const documentStarts = entries.documents.map((d) => d.timeOrigin);
@@ -195,6 +197,7 @@ export function buildReport(
     appSpans,
     network: buildGlobalNetwork(reqs, firstPartyDomain),
     ...(networkFindings ? { networkFindings } : {}),
+    ...(networkAudit.origins.length > 0 || networkAudit.advice.length > 0 ? { networkAudit } : {}),
     ...(trends.length ? { trends } : {}),
     ...(docs.length > 1
       ? {
@@ -546,6 +549,18 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
         .join(", ");
       const wait = s.waitMs != null ? `, wait ${s.waitMs}ms` : "";
       lines.push(`    ${p.dim(`server-timing ${shortenUrl(s.url)} ${s.durationMs != null ? `${s.durationMs}ms total` : "unfinished"}${wait}`)}  ${parts}${inSpan(s.span)}`);
+    }
+  }
+
+  // What to change in how the responses are delivered (see networkAudit).
+  // The LCP-priority and HTTP/1.x advice repeat a request finding above.
+  const advice = (report.networkAudit?.advice ?? []).filter((a) => a.kind !== "lcp-priority" && a.kind !== "http2");
+  if (advice.length > 0) {
+    lines.push(`  ${p.bold("network advice")}`);
+    for (const a of advice) {
+      const cost = [a.ms > 0 ? `${a.ms}ms` : "", a.kb > 0 ? `${a.kb}KB` : ""].filter(Boolean).join(" ");
+      const reqs = `${a.requestCount} req${a.requestCount === 1 ? "" : "s"}`;
+      lines.push(`    ${p.yellow(a.kind.padEnd(13))} ${a.origin}  ${cost}  ${reqs}  ${p.dim(shortenUrl(a.urls[0] ?? ""))}`);
     }
   }
 
