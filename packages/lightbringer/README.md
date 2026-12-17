@@ -296,6 +296,36 @@ the reading, so `documentsDelta` reads 0 on a navigation.
 > crawls before the fix can shift on those steps
 > ([chaosbringer's note](https://github.com/mizchi/chaosbringer/blob/main/docs/recipes/perf.md#settling-between-steps---settle)).
 
+### Network data per request (CDP)
+
+What the recorder keeps for each request, from the CDP `Network` events it
+listens to on the page's target and each out-of-process iframe's. A redirect
+chain is one request, its last hop. Every field is absent when CDP did not
+report it; none is filled with 0.
+
+| data | CDP source | in the report | absent when |
+|---|---|---|---|
+| URL, resource type, start time | `requestWillBeSent` `request.url`, `type`, `timestamp` / `wallTime` | `requests[]` `url`, `type`, `startOffsetMs` | never |
+| initiator (script frame or parser location) | `requestWillBeSent` `initiator` | `requests[]` `initiator`, `byInitiator` | CDP gave none |
+| end time, transfer size | `loadingFinished` `timestamp`, `encodedDataLength` | `durationMs`, `kb`, `busyMs`, `settledMs`, `encodedKB` | still in flight (`unfinished`) or failed |
+| failure time | `loadingFailed` `timestamp` | `requests[]` `failed`, `durationMs` | the request finished |
+| MIME type | `responseReceived` `response.mimeType` | `media.uncompressed`, `networkAudit` (`compression`) | no response |
+| served from cache | `responseReceived` `fromDiskCache` / `fromPrefetchCache` / `fromServiceWorker`, `requestServedFromCache` | `fromCacheCount` | fetched from the network |
+| timing phases: queue, DNS, connect, TLS, send, wait, download | `responseReceived` `response.timing` | `requests[]` `timing` | the phase did not happen (reused connection, cache hit, service-worker response), or CDP sent -1 |
+| protocol | `responseReceived` `response.protocol` | `requests[]` `protocol`, `networkAudit.origins[].protocols` | no response |
+| connection reused, connection id | `responseReceived` `response.connectionReused`, `connectionId` | `networkAudit.origins[].connections`, `setupMs` | no response |
+| HTTP status | `responseReceived` `response.status` | `networkAudit` (only answered requests are audited) | no response |
+| priority, initial and final | `requestWillBeSent` `request.initialPriority` (first hop), `resourceChangedPriority` | `requests[]` `priority`, `networkFindings.lcpLowPriority` | CDP gave none |
+| 103 Early Hints | `responseReceivedEarlyHints` | `requests[]` `earlyHints` | no 103 arrived |
+| `Server-Timing` | `responseReceived` `response.headers` | `requests[]` `serverTiming`, `networkFindings.serverTime` | header not sent, or replayed from cache |
+| `Cache-Control`, `Expires`, `ETag` / `Last-Modified` | `responseReceived` `response.headers` | `networkAudit` (`cache-policy`) | header not sent, or replayed from cache |
+| `Content-Encoding` | `responseReceived` `response.headers` | `networkAudit` (`compression`) | header not sent, or replayed from cache |
+| first-hop URL, redirect hops and time | `requestWillBeSent` `redirectResponse` | `networkAudit` (`redirect`) | not redirected; an HSTS upgrade is not a hop |
+
+Third-party classification (`thirdParty`) and the per-origin stats are
+derived from the URL; request bodies, cookies and request headers are not
+recorded.
+
 ## CLI (no install, no spec)
 
 The fastest way to try it: no dependency to add, no test file to write. Describe
