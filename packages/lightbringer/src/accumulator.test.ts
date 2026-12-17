@@ -189,6 +189,27 @@ describe("PerfAccumulator", () => {
     const acc = accumulateSnapshot({ vitals: {}, longTasks: [], loaf: [], measures: [] }, 1_000_000);
     expect(acc.layoutShiftSupported).toBe(false);
   });
+  it("shifts a LoAF's render / style-and-layout start and every script timing to epoch ms", () => {
+    const acc = new PerfAccumulator();
+    acc.add(
+      payload({
+        loaf: [
+          {
+            start: 11, duration: 130, blocking: 70, renderStart: 120, styleAndLayoutStart: 125,
+            scriptTimings: [
+              { startTime: 12, executionStart: 13, duration: 90, pauseDuration: 4, forcedStyleAndLayoutDuration: 20, kept: 0 },
+              { startTime: 105, executionStart: 0, duration: 6, pauseDuration: 0, forcedStyleAndLayoutDuration: 0 },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(acc.loaf[0]).toMatchObject({ epochStart: 1_000_011, epochRenderStart: 1_000_120, epochStyleAndLayoutStart: 1_000_125 });
+    expect(acc.loaf[0].scriptTimings).toEqual([
+      { epochStart: 1_000_012, epochExecutionStart: 1_000_013, duration: 90, pauseDuration: 4, forcedStyleAndLayoutDuration: 20, kept: 0 },
+      { epochStart: 1_000_105, duration: 6, pauseDuration: 0, forcedStyleAndLayoutDuration: 0 },
+    ]);
+  });
 });
 
 describe("buildReport from accumulated entries", () => {
@@ -364,5 +385,42 @@ describe("LoAF scripts in the report", () => {
     expect("loafScripts" in r.spans[0].cpu).toBe(false);
     expect("forcedLayoutMs" in r.spans[0].cpu).toBe(false);
     expect(printed(r)).not.toContain("↳ loaf");
+  });
+});
+
+describe("buildReport interaction attribution", () => {
+  const ev = { start: 100, duration: 200, type: "click", processingStart: 110, processingEnd: 290 };
+  const timedLoaf = {
+    start: 105, duration: 190, blocking: 140, styleAndLayoutStart: 280, renderStart: 275,
+    scripts: [{ sourceURL: "http://x.test/slow-click.js", sourceFunctionName: "slowClickHandler", invoker: "BUTTON#slow.onclick", invokerType: "event-listener", duration: 170, forcedStyleAndLayoutDuration: 0 }],
+    scriptTimings: [{ startTime: 110, executionStart: 111, duration: 170, pauseDuration: 0, forcedStyleAndLayoutDuration: 0, kept: 0 }],
+    forcedLayout: 0,
+  };
+  const build = (loaf: DrainPayload["loaf"], events = [ev]) => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ loaf, events }));
+    return buildReport("t", "http://x.test/a", acc, [span("click", 1_000_000, 1_001_000)], []);
+  };
+
+  it("names the slow handler and splits the interaction", () => {
+    const it = build([timedLoaf]).spans[0].interaction!;
+    expect(it.scripts![0]).toMatchObject({ source: "http://x.test/slow-click.js", function: "slowClickHandler", subpart: "processing-duration" });
+    expect(it.breakdown!.scriptMs).toBe(170);
+  });
+
+  it("serializes exactly as before with no LoAF (a browser without LoAF)", () => {
+    const r = build([]);
+    expect(JSON.stringify(r.spans[0].interaction)).toBe(
+      JSON.stringify({ count: 1, maxDurationMs: 200, type: "click", inputDelayMs: 10, processingMs: 180, presentationMs: 10 }),
+    );
+  });
+
+  it("a span with no interaction is unchanged: no interaction, cpu keys as before", () => {
+    const r = build([timedLoaf], []);
+    expect(r.spans[0].interaction).toBeUndefined();
+    expect(Object.keys(r.spans[0].cpu).sort()).toEqual(
+      ["blockingMs", "forcedLayoutMs", "loafCount", "loafScripts", "longTaskCount", "maxLoafBlockingMs", "maxLongTaskMs"],
+    );
+    expect(JSON.stringify(r.spans[0].cpu)).not.toMatch(/scriptTimings|epochStyleAndLayoutStart|renderStart/);
   });
 });

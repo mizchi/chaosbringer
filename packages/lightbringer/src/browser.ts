@@ -37,6 +37,21 @@ export interface LoafScript {
   duration: number;
   forcedStyleAndLayoutDuration: number;
 }
+/**
+ * Numbers-only timing of one script of a long animation frame. One per script
+ * (uncapped), in browser order, so the interaction join can window them.
+ */
+export interface LoafScriptTiming {
+  /** doc-relative */
+  startTime: number;
+  /** doc-relative, 0 when missing */
+  executionStart: number;
+  duration: number;
+  pauseDuration: number;
+  forcedStyleAndLayoutDuration: number;
+  /** index into LoafEntry.scripts when this script is one of the kept 5 */
+  kept?: number;
+}
 export interface LoafEntry {
   start: number;
   duration: number;
@@ -48,6 +63,12 @@ export interface LoafEntry {
    * just the kept ones); present when the frame reported at least one script.
    */
   forcedLayout?: number;
+  /** when the frame's render phase began; present only when > 0 */
+  renderStart?: number;
+  /** when the frame's style and layout began; present only when > 0 */
+  styleAndLayoutStart?: number;
+  /** every script of the frame, browser order; absent when it reported none */
+  scriptTimings?: LoafScriptTiming[];
 }
 export interface MeasureEntry {
   name: string;
@@ -230,6 +251,8 @@ export function browserCollector(opts?: CollectorOptions) {
   // LoAF scripts kept per frame, and the longest string kept per field.
   const LOAF_SCRIPTS_MAX = 5;
   const LOAF_STR_MAX = 300;
+  const str = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   const bound = (a: unknown[], max: number) => {
     if (a.length > max) a.splice(0, a.length - max);
   };
@@ -311,11 +334,11 @@ export function browserCollector(opts?: CollectorOptions) {
     bound(store.longTasks, BUFFER_MAX);
   };
   const drainLoaf = (entries: PerformanceEntryList) => {
-    const str = (v: unknown) => (typeof v === "string" ? v.slice(0, LOAF_STR_MAX) : "");
-    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
     for (const e of entries) {
       const loaf = e as PerformanceEntry & {
         blockingDuration?: number;
+        renderStart?: number;
+        styleAndLayoutStart?: number;
         scripts?: ArrayLike<Record<string, unknown>>;
       };
       const entry: LoafEntry = {
@@ -323,18 +346,41 @@ export function browserCollector(opts?: CollectorOptions) {
         duration: loaf.duration,
         blocking: loaf.blockingDuration ?? 0,
       };
-      const scripts = Array.from(loaf.scripts ?? [], (s) => ({
-        sourceURL: str(s.sourceURL),
-        sourceFunctionName: str(s.sourceFunctionName),
-        invoker: str(s.invoker),
-        invokerType: str(s.invokerType),
-        duration: num(s.duration),
-        forcedStyleAndLayoutDuration: num(s.forcedStyleAndLayoutDuration),
-      }));
-      if (scripts.length > 0) {
+      // 0 means the frame did not render: leave the field absent.
+      const renderStart = num(loaf.renderStart);
+      if (renderStart > 0) entry.renderStart = renderStart;
+      const styleAndLayoutStart = num(loaf.styleAndLayoutStart);
+      if (styleAndLayoutStart > 0) entry.styleAndLayoutStart = styleAndLayoutStart;
+      const raw = Array.from(loaf.scripts ?? []);
+      if (raw.length > 0) {
+        const scripts = raw.map((s) => ({
+          sourceURL: str(s.sourceURL),
+          sourceFunctionName: str(s.sourceFunctionName),
+          invoker: str(s.invoker),
+          invokerType: str(s.invokerType),
+          duration: num(s.duration),
+          forcedStyleAndLayoutDuration: num(s.forcedStyleAndLayoutDuration),
+        }));
+        // Every script, numbers only, in browser order: the interaction join
+        // windows these; the capped named list below is for display.
+        const timings: LoafScriptTiming[] = raw.map((s) => ({
+          startTime: num(s.startTime),
+          executionStart: num(s.executionStart),
+          duration: num(s.duration),
+          pauseDuration: num(s.pauseDuration),
+          forcedStyleAndLayoutDuration: num(s.forcedStyleAndLayoutDuration),
+        }));
         // Summed over every script, before the cut to the longest few.
         entry.forcedLayout = scripts.reduce((a, s) => a + s.forcedStyleAndLayoutDuration, 0);
-        entry.scripts = scripts.sort((a, b) => b.duration - a.duration).slice(0, LOAF_SCRIPTS_MAX);
+        const order = scripts
+          .map((_, i) => i)
+          .sort((a, b) => scripts[b].duration - scripts[a].duration)
+          .slice(0, LOAF_SCRIPTS_MAX);
+        order.forEach((i, k) => {
+          timings[i].kept = k;
+        });
+        entry.scripts = order.map((i) => scripts[i]);
+        entry.scriptTimings = timings;
       }
       store.loaf.push(entry);
     }
@@ -505,6 +551,20 @@ export function browserCollector(opts?: CollectorOptions) {
           const v = src[k];
           const t = typeof v;
           if (t === "string" || t === "number" || t === "boolean") attribution[k] = v;
+        }
+        // web-vitals' INP longestScript holds a PerformanceScriptTiming (and
+        // through it a Window): copy the parts the report keeps as primitives.
+        const ls = (src as { longestScript?: unknown }).longestScript;
+        if (ls && typeof ls === "object") {
+          const l = ls as { entry?: Record<string, unknown>; subpart?: unknown; intersectingDuration?: unknown };
+          const se = l.entry && typeof l.entry === "object" ? l.entry : {};
+          attribution.longestScriptSource = str(se.sourceURL);
+          attribution.longestScriptFunction = str(se.sourceFunctionName);
+          attribution.longestScriptInvoker = str(se.invoker);
+          attribution.longestScriptInvokerType = str(se.invokerType);
+          attribution.longestScriptDuration = num(se.duration);
+          attribution.longestScriptIntersectingDuration = num(l.intersectingDuration);
+          attribution.longestScriptSubpart = str(l.subpart);
         }
       }
       out[name] = { name: m.name, value: m.value, rating: m.rating, attribution };
