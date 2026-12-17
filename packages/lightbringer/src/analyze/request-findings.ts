@@ -138,9 +138,13 @@ function connectionQueued(reqs: NetReq[], spanOf: SpanOf): QueuedRequest[] {
   const out: QueuedRequest[] = [];
   for (const r of reqs) {
     // a cache hit takes no socket from the pool
-    if (r.fromCache || !isHttp1(r.protocol)) continue;
+    if (r.fromCache || !r.timing || !isHttp1(r.protocol)) continue;
     const q = queuedInterval(r);
-    if (!q || q[1] - q[0] <= QUEUE_FINDING_MS) continue;
+    if (!q) continue;
+    // A Playwright route can hold the request before CDP's network timing starts.
+    const queueStart = r.startEpochMs + Math.max(0, (r.timing.requestTime - r.startMono) * 1000);
+    const queueMs = q[1] - queueStart;
+    if (queueMs <= QUEUE_FINDING_MS) continue;
     const origin = originOfReq(r);
     if (!origin) continue;
     const others: Array<[number, number]> = [];
@@ -152,9 +156,9 @@ function connectionQueued(reqs: NetReq[], spanOf: SpanOf): QueuedRequest[] {
     }
     // the peak, not the count when the queue ends: the queue ends because a
     // socket was just freed, so that count reads 5 with a full pool
-    const inFlight = peakOverlap(q, others);
+    const inFlight = peakOverlap([queueStart, q[1]], others);
     if (inFlight < HTTP1_CONNECTIONS_PER_HOST) continue;
-    out.push({ url: r.url, ...spanField(spanOf, r), origin, protocol: r.protocol!, queueMs: round(q[1] - q[0]), inFlight });
+    out.push({ url: r.url, ...spanField(spanOf, r), origin, protocol: r.protocol!, queueMs: round(queueMs), inFlight });
   }
   return out.sort((a, b) => b.queueMs - a.queueMs).slice(0, FINDINGS_LIMIT);
 }

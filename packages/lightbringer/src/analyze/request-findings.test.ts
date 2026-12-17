@@ -23,6 +23,15 @@ const queued = (url: string, queueMs: number, protocol = "http/1.1"): NetReq =>
       sendStart: queueMs, sendEnd: queueMs + 0.1, receiveHeadersEnd: queueMs + 40,
     },
   });
+/** a request held `holdMs` before CDP's requestTime (as a page.route hold is), then queued `queueMs` before its send */
+const held = (url: string, holdMs: number, queueMs: number): NetReq => {
+  const base = queued(url, queueMs);
+  return {
+    ...base,
+    endEpochMs: base.endEpochMs! + holdMs,
+    timing: { ...base.timing!, requestTime: holdMs / 1000 },
+  };
+};
 /** n requests to `origin` in flight over [T0, T0+400] */
 const parallel = (origin: string, n: number, protocol = "http/1.1"): NetReq[] =>
   Array.from({ length: n }, (_, i) => req({ url: `${origin}/p/${i}`, protocol, startEpochMs: T0, endEpochMs: T0 + 400 }));
@@ -135,6 +144,21 @@ describe("finding (b): queued behind HTTP/1.x's per-host connection limit", () =
   it("does not count others while they are queued themselves (7+ requests held together by page.route)", () => {
     const held = Array.from({ length: 8 }, (_, i) => queued(`http://a.test/held/${i}`, 300));
     expect(buildNetworkFindings(held, undefined)).toBeUndefined();
+  });
+
+  it("does not count a hold before CDP's requestTime (a page.route hold) as queueing", () => {
+    const f = buildNetworkFindings([...parallel("http://a.test", 6), held("http://a.test/q", 300, 30)], undefined);
+    expect(f).toBeUndefined();
+  });
+
+  it("reports only the queue after requestTime when a held request then waits for the pool", () => {
+    const others = Array.from({ length: 6 }, (_, i) =>
+      req({ url: `http://a.test/p/${i}`, protocol: "http/1.1", startEpochMs: T0 + 300, endEpochMs: T0 + 900 }),
+    );
+    const f = buildNetworkFindings([...others, held("http://a.test/q", 300, 300)], undefined);
+    expect(f?.connectionQueued).toEqual([
+      { url: "http://a.test/q", origin: "http://a.test", protocol: "http/1.1", queueMs: 300, inFlight: 6 },
+    ]);
   });
 
   it("does not fire for HTTP/2 queueing", () => {
