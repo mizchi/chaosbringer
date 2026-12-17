@@ -33,7 +33,13 @@ test.beforeAll(async () => {
           fanout(PARALLEL, "/slow/", `.then(() => fetch("/api/data")).then((r) => r.text())`),
       );
     if (path.startsWith("/fanout/")) return html(`<p>fanout</p>${fanout(Number(path.split("/")[2]), "/slow/")}`);
-    if (path === "/held") return html(`<p>held</p>${fanout(2, "/held/")}`);
+    if (path === "/held")
+      return html(`<p>held</p><script>
+        const held = fetch("/held/probe").then((r) => r.text());
+        const pool = Promise.all(Array.from({ length: 6 }, (_, i) => fetch("/slow/" + i).then((r) => r.text())));
+        pool.then(() => { document.documentElement.dataset.poolDrained = "true"; });
+        Promise.all([held, pool]).then(() => { document.title = "ready"; });
+      </script>`);
     if (path === "/hero.png") {
       res.writeHead(200, { "content-type": "image/png", ...NO_STORE });
       return res.end(HERO);
@@ -159,13 +165,16 @@ test("does not report connection queueing for 3-5 parallel localhost requests", 
   }
 });
 
-test("does not report connection queueing for a route-delayed continue() with 2 parallel requests", async () => {
+test("does not report connection queueing when a route hold outlasts a full pool", async () => {
   const report = await measure(`${origin()}/held`, async (page) => {
     await page.route("**/held/*", async (route) => {
-      await new Promise((r) => setTimeout(r, SLOW_MS));
+      await page.waitForFunction(() => document.documentElement.dataset.poolDrained === "true");
       await route.continue();
     });
   });
-  expect(report.spans[0]!.network.requests.filter((r) => r.url.includes("/held/"))).toHaveLength(2);
+  const requests = report.spans[0]!.network.requests;
+  expect(requests.filter((r) => r.url.startsWith(`${origin()}/slow/`))).toHaveLength(6);
+  const held = requests.find((r) => r.url === `${origin()}/held/probe`);
+  expect(held?.timing?.queueMs).toBeGreaterThan(SLOW_MS / 2);
   expect(report.networkFindings?.connectionQueued).toBeUndefined();
 });
