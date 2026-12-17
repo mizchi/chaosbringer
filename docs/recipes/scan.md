@@ -29,9 +29,10 @@ chaosbringer scan --url https://staging.example.com --max-pages 30 \
    The **slow spots** come from it too: Web Vitals, main-thread blocking,
    slow interactions, forced layouts, style recalculation, DOM size,
    request fan-out, waterfalls, heavy pages, images and compression, memory
-   that climbs, and unused JS. It settles adaptively, so a page that never
-   goes quiet (polling, a rAF loop, long tasks less than 100 ms apart) is
-   counted rather than timing out. A load that only long tasks keep busy
+   that climbs, unused JS, and how the network delivered each response
+   ([Network advice](#network-advice)). It settles adaptively, so a page
+   that never goes quiet (polling, a rAF loop, long tasks less than 100 ms
+   apart) is counted rather than timing out. A load that only long tasks keep busy
    (nothing in flight, a long task in every quiet window) gives up after
    5 s of that and is counted as never idle; time spent waiting on a
    request does not count towards the 5 s, and a load still waiting on one
@@ -50,7 +51,9 @@ chaosbringer scan --url https://staging.example.com --max-pages 30 \
    5 s of the step, at least 3 of its fetch / XHR / beacon / EventSource
    requests each follow the one before inside one step, as a timer, a
    retry or a long-poll reconnect does, and not as a chain that fetches
-   the next page as soon as the last one answered. A fetch that each of
+   the next page as soon as the last one answered, as batches of more
+   than 4 requests fired one after another, or as a few URLs each fetched
+   twice at once. A fetch that each of
    the crawler's clicks runs again repeats only across steps, so it is
    not a poll. `chatty-action` leaves out the requests to an endpoint the
    page was already polling when the step began (3 or more of the poll's
@@ -173,6 +176,35 @@ read the same way.
 > the on-site URL with `ERR_CONNECTION_REFUSED`). It is now that off-site
 > redirect, an `open-redirect` finding, `low` unless the target was in the
 > page's URL, so `--fail-on high` (or `medium`) no longer fails on it.
+
+## Network advice
+
+The clean crawl records what Chromium reports over CDP about each response
+it fetched: the connection it came over (protocol, reused or new, DNS / TCP
+/ TLS time), how long the server took to send the first byte, the
+`Cache-Control`, `Expires`, `ETag` / `Last-Modified` and
+`Content-Encoding` headers, and the redirect hops before the final URL.
+lightbringer turns these into advice (`networkAudit` in each page's
+sidecar report, `perfPage.network.advice` in the crawl report), and scan
+reports each kind as a finding located by origin:
+
+| rule | raised for | suggests |
+|---|---|---|
+| `missing-preconnect` | another origin whose first connection took 100 ms or more | `<link rel="preconnect">` for origins the first view needs |
+| `http1-origin` | requests that queued behind HTTP/1.x's six connections per host (lightbringer's `connectionQueued` finding) | HTTP/2 or HTTP/3 |
+| `lcp-low-priority` | the LCP image requested below High priority (lightbringer's `lcpLowPriority` finding) | `fetchpriority="high"`, no `loading="lazy"` |
+| `weak-cache-policy` | scripts, stylesheets, fonts and images sent with no lifetime, under an hour, `no-cache` or `no-store` | a hashed file name and `max-age=31536000, immutable` |
+| `uncompressed-response` | text responses of 2 KB or more without `Content-Encoding` | brotli or gzip on the server or CDN |
+| `redirect-hop` | requests the server redirected (the browser's own HSTS upgrade does not count) | linking to the final URL |
+| `slow-server-response` | responses whose first byte took 500 ms or more after the request was sent | caching at the edge, a faster query, flushing the head early |
+
+An origin is counted once however many pages raised it, by its worst page.
+Each evidence line gives the measured cost the fix would remove: the
+connection setup, the queueing, the redirect time or the server wait, in
+ms; for `weak-cache-policy` and `uncompressed-response`, the bytes. The
+cost is what this crawl measured from this machine: a preconnect or a
+server wait reads larger from far away, and a dev server on localhost sends
+`no-cache` and no compression by design.
 
 ## Reading the report
 

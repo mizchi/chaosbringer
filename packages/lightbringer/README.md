@@ -81,6 +81,14 @@ Per **span** (one `perf.measure(name, action)` region):
   the one before within one span (no span started between them): each
   started after the one before was over, and either 30 ms or more after
   it, for the same URL, or after one held open 1 s or more (a long-poll).
+  Two exceptions keep a page's own fetches from reading as a poll. A
+  request fired in a batch (more than 4 requests to the endpoint fired
+  together: each started before the first of the ones before it to end was
+  over) does not repeat the request of the batch before it, so batches
+  fired one after another are a waterfall, whatever the gap between them.
+  And a span whose repeats are all refetches at once, each of a different
+  URL (a few URLs each fetched twice), is no retry loop; one URL refetched
+  over and over, or refetches with a timer repeat among them, still are.
   A timer repeats many times inside a span; a fetch that each step runs
   again repeats only across steps, so it is not a poll.
   `backgroundRequests` is how many of the span's requests went to an
@@ -108,6 +116,86 @@ Per **span** (one `perf.measure(name, action)` region):
   ask for (analytics, tag managers, ad tech, embedded widgets), broken down per
   domain (`network.thirdParty`). CPU spent by third-party scripts is attributed
   by the drilldown, which classifies each CPU-profiler frame by its script URL.
+- **request detail** (CDP) — each entry of a span's `network.requests[]` also
+  carries, when CDP reported it (report-only: no budget, median or `regress`):
+  - `timing` — `queueMs`, `dnsMs`, `connectMs`, `tlsMs`, `sendMs`, `waitMs`,
+    `downloadMs`, from `Response.timing`. `queueMs` runs from the request's
+    start until DNS / connect / send began, so it includes queueing, stalling
+    and any proxy resolution (there is no proxy phase). A phase that did not happen is
+    absent, never 0: CDP's `-1`, DNS / connect / TLS on a reused connection,
+    and DNS / connect / TLS / send / wait on a cache hit or any service-worker
+    response (even one the worker fetched from the network: the worker's own
+    fetch is not recorded). On a service-worker response `queueMs`, when
+    present, may also include worker startup and fetch-event dispatch. When
+    TLS starts with the connection (as reported for QUIC / h3), there is no
+    separate connect phase: `connectMs` is absent and `tlsMs` holds the whole
+    handshake.
+  - `protocol` — `http/1.1`, `h2`, `h3`.
+  - `priority` — `initial`, the chain's first-hop `initialPriority`, and
+    `final`, after any `resourceChangedPriority`.
+  - `earlyHints: true` — a 103 arrived.
+  - `serverTiming` — `name`, `durationMs`, `description` from the
+    `Server-Timing` header; absent on a memory-, disk- or prefetch-cache hit,
+    and on a service-worker response from Cache Storage or the HTTP cache (or
+    of a source CDP did not name): those headers describe the original load.
+    A `desc` is cut at 200 characters. On a 304 revalidation Chromium merges
+    the 304's headers into the cached response; if the 304 sends no
+    `Server-Timing`, the cached response's entries are reported against this
+    run's wait.
+- **request findings** — `report.networkFindings` names why requests were late
+  or slow; the summary prints them under `request findings`. Report-only, like
+  the request detail.
+  - `lcpLowPriority` — the LCP image, matched by the LCP attribution `url`
+    against the request's first- or last-hop URL (the last document's first
+    request for it, so a later re-request does not count), was requested below High
+    priority; still reported when Chromium raised it later. `fromCache: true`
+    marks an image served from cache this run: the low priority cost nothing
+    here, but still applies to a cold load. The last document is cut at its
+    navigation start (`timeOrigin`), not its commit: a request the outgoing
+    page makes for the same URL between the two is taken as the LCP load.
+    Matching by the document's `loaderId` would close this window; that
+    arrives with the navigation breakdown.
+  - `connectionQueued` — a request on an HTTP/1.x origin queued more than
+    50 ms while, at some instant during the queue, at least 6 other requests to
+    that origin held a connection at once (6 is Chromium's per-host connection
+    limit). This finding starts at CDP's `requestTime`: time before it (a
+    `page.route` hold, for one) is not counted as queueing. The peak is used rather than the count when the
+    queue ends: a socket was just freed, so at that instant the count
+    reads 5 even when the pool was full; the cost is that a brief overlap of 6
+    during a long queue also fires. Another request counts from the end of its own queue phase (from its
+    start when it has no CDP timing), so requests still queued themselves are not
+    counted; cache hits and service-worker responses are not counted; up to 5.
+  - `serverTime` — requests that sent `Server-Timing`, longest server wait
+    (`waitMs`) first, with their total and wait time and entries; requests
+    without a `waitMs` (no CDP timing, or a service-worker response) follow, by
+    total duration. Failed or unfinished requests whose headers arrived are
+    included, with `durationMs` only when they ended; up to 5.
+  - Each `connectionQueued` and `serverTime` entry carries `span`, the name of
+    the span its request started in (absent when it started outside every
+    span); the summary prints it as `in <span>`.
+- **network audit** — `report.networkAudit` says how the responses were
+  delivered and what to change; the summary prints the advice under
+  `network advice`. Report-only, like the request detail; absent when no
+  response was recorded.
+  - `origins` — per origin, over the responses it sent this run (cache hits
+    left out): request count, protocols, distinct connections, DNS + TCP + TLS
+    time of the connections it opened (`setupMs`), median server wait and KB.
+  - `advice` — each `{ kind, origin, requestCount, ms, kb, urls }`, most
+    `ms` first. `ms` is the measured time the fix would remove; `kb` the
+    bytes involved. Kinds: `preconnect` (another origin's first connection
+    took 100 ms or more), `cache-policy` (a script, stylesheet, font or image
+    sent with no lifetime, under an hour, `no-cache` or `no-store`; `ms` is
+    the request a repeat visit would make again), `compression` (a text
+    response of 2 KB or more without `Content-Encoding`), `redirect` (the
+    server's redirect hops; `urls` are the first-hop URLs; Chromium's own HSTS
+    upgrade is not a hop), `server-wait` (500 ms or more from sending to the
+    first byte), and, from `networkFindings`, `http2` (`connectionQueued`
+    per origin) and `lcp-priority` (`lcpLowPriority`). Thresholds are
+    `NETWORK_AUDIT_THRESHOLDS`.
+  - The caching and compression headers are read only from a response this
+    run fetched, as `serverTiming` is. Each request also keeps
+    `redirectCount` / `redirectMs` (first hop's start to last hop's start)
+    when the server redirected it.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):
@@ -264,6 +352,36 @@ the reading, so `documentsDelta` reads 0 on a navigation.
 > long tasks never leave one caps. Budgets and baselines emitted from such
 > crawls before the fix can shift on those steps
 > ([chaosbringer's note](https://github.com/mizchi/chaosbringer/blob/main/docs/recipes/perf.md#settling-between-steps---settle)).
+
+### Network data per request (CDP)
+
+What the recorder keeps for each request, from the CDP `Network` events it
+listens to on the page's target and each out-of-process iframe's. A redirect
+chain is one request, its last hop. Every field is absent when CDP did not
+report it; none is filled with 0.
+
+| data | CDP source | in the report | absent when |
+|---|---|---|---|
+| URL, resource type, start time | `requestWillBeSent` `request.url`, `type`, `timestamp` / `wallTime` | `requests[]` `url`, `type`, `startOffsetMs` | never |
+| initiator (script frame or parser location) | `requestWillBeSent` `initiator` | `requests[]` `initiator`, `byInitiator` | CDP gave none |
+| end time, transfer size | `loadingFinished` `timestamp`, `encodedDataLength` | `durationMs`, `kb`, `busyMs`, `settledMs`, `encodedKB` | still in flight (`unfinished`) or failed |
+| failure time | `loadingFailed` `timestamp` | `requests[]` `failed`, `durationMs` | the request finished |
+| MIME type | `responseReceived` `response.mimeType` | `media.uncompressed`, `networkAudit` (`compression`) | no response |
+| served from cache | `responseReceived` `fromDiskCache` / `fromPrefetchCache` / `fromServiceWorker`, `requestServedFromCache` | `fromCacheCount` | fetched from the network |
+| timing phases: queue, DNS, connect, TLS, send, wait, download | `responseReceived` `response.timing` | `requests[]` `timing` | the phase did not happen (reused connection, cache hit, service-worker response), or CDP sent -1 |
+| protocol | `responseReceived` `response.protocol` | `requests[]` `protocol`, `networkAudit.origins[].protocols` | no response |
+| connection reused, connection id | `responseReceived` `response.connectionReused`, `connectionId` | `networkAudit.origins[].connections`, `setupMs` | no response |
+| HTTP status | `responseReceived` `response.status` | `networkAudit` (only answered requests are audited) | no response |
+| priority, initial and final | `requestWillBeSent` `request.initialPriority` (first hop), `resourceChangedPriority` | `requests[]` `priority`, `networkFindings.lcpLowPriority` | CDP gave none |
+| 103 Early Hints | `responseReceivedEarlyHints` | `requests[]` `earlyHints` | no 103 arrived |
+| `Server-Timing` | `responseReceived` `response.headers` | `requests[]` `serverTiming`, `networkFindings.serverTime` | header not sent, or replayed from cache |
+| `Cache-Control`, `Expires`, `ETag` / `Last-Modified` | `responseReceived` `response.headers` | `networkAudit` (`cache-policy`) | header not sent, or replayed from cache |
+| `Content-Encoding` | `responseReceived` `response.headers` | `networkAudit` (`compression`) | header not sent, or replayed from cache |
+| first-hop URL, redirect hops and time | `requestWillBeSent` `redirectResponse` | `networkAudit` (`redirect`) | not redirected; an HSTS upgrade is not a hop |
+
+Third-party classification (`thirdParty`) and the per-origin stats are
+derived from the URL; request bodies, cookies and request headers are not
+recorded.
 
 ## CLI (no install, no spec)
 
@@ -989,6 +1107,19 @@ Things that bite, learned from the accuracy probe:
   `encodedKB`, `busyMs`, `waves`, and `thirdParty` are computed over *all* the
   span's requests; only the per-request `requests[]` list is truncated, so a
   request-heavy page doesn't bloat every report.
+- **`connectionQueued` estimates pool occupancy.** Per-request
+  `timing.queueMs` includes everything before CDP's `requestTime` (a
+  `page.route` hold, for one); the finding starts at `requestTime`. Other
+  requests without CDP timing count from their request start until they end,
+  though they take no connection, so hung requests (chaosbringer's `hang`
+  fault), route-fulfilled responses, and requests cancelled before a response
+  can inflate the count. Read `connectionQueued` from a run without hung or
+  route-fulfilled requests, or navigations that cancel in-flight requests, on
+  that origin. Chromium
+  also keeps separate connection pools for credentialed and uncredentialed requests and
+  per network isolation key (e.g. a cross-site iframe), while the finding counts
+  every request to the origin, so it can over-count the requests competing for
+  one pool.
 - **First/third-party split is by registrable domain** (eTLD+1) using a compact
   built-in suffix set, not the full Public Suffix List. It's correct for common
   hosts (subdomains of your site count as first-party; `*.co.uk` etc. handled),
