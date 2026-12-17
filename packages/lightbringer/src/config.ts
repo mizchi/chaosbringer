@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import type { SessionOptions } from "./session";
-import { DEFAULT_SETTLE_TIMEOUT_MS, netProfileByName, type NetProfile } from "./defaults";
+import { DEFAULT_SETTLE_TIMEOUT_MS, cacheModeByName, netProfileByName, withPacketLoss, type CacheMode, type NetProfile } from "./defaults";
 
 // ---------------------------------------------------------------------------
 // Configuration edges. Nothing here reads the environment or the filesystem at
@@ -44,8 +44,10 @@ export type EnvSessionOptions = SessionOptions & {
   outDir: string;
   /** PERF_CPU=N throttles the CPU N times (mid-tier device emulation). 1 = off. */
   cpuRate: number;
-  /** PERF_NET=slow-3g|fast-3g|4g, or null */
+  /** PERF_NET=slow-3g|fast-3g|4g, plus PERF_NET_LOSS=<percent> packet loss; null for none */
   netProfile: NetProfile | null;
+  /** PERF_CACHE=cold|disabled, or null to leave the cache as the context has it */
+  cache: CacheMode | null;
   /**
    * PERF_CSS=1 adds the `disabled-by-default-blink.debug` trace category, which
    * makes Blink emit per-selector match stats (SelectorStats) on every style
@@ -83,7 +85,8 @@ export function sessionOptionsFromEnv(
   return {
     outDir: path.resolve(env.PERF_OUT_DIR ?? "perf-results"),
     cpuRate: Number(env.PERF_CPU ?? "1"),
-    netProfile: netProfileByName(env.PERF_NET),
+    netProfile: withPacketLoss(netProfileByName(env.PERF_NET), env.PERF_NET_LOSS),
+    cache: cacheModeByName(env.PERF_CACHE),
     cssStats,
     trace: env.PERF_TRACE === "1" || cssStats,
     coverage: env.PERF_COV === "1",
@@ -102,13 +105,14 @@ export function sessionOptionsFromEnv(
 export function toSessionOptions(
   o: Pick<
     EnvSessionOptions,
-    "cpuRate" | "netProfile" | "cssStats" | "trace" | "coverage" | "memGc" | "compositing" | "settleTimeoutMs"
+    "cpuRate" | "netProfile" | "cache" | "cssStats" | "trace" | "coverage" | "memGc" | "compositing" | "settleTimeoutMs"
   >,
   tracePath: string,
 ): SessionOptions {
   return {
     cpuRate: o.cpuRate,
     netProfile: o.netProfile,
+    cache: o.cache,
     cssStats: o.cssStats,
     trace: o.trace,
     tracePath,

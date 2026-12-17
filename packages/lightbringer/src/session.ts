@@ -1,6 +1,8 @@
 import type { CDPSession, Page } from "playwright";
 import { webVitalsIife } from "./config";
-import { DEFAULT_EVALUATE_TIMEOUT_MS, type NetProfile } from "./defaults";
+import { DEFAULT_EVALUATE_TIMEOUT_MS, type CacheMode, type NetProfile } from "./defaults";
+import { targetEmulation } from "./emulation";
+import { cdpEndpoint } from "./targets";
 import { BoundedEvaluator, raceTimeout } from "./evaluate";
 import { awaitPendingPaint, PAINT_WAIT_MAX_MS, paintWaitRecord } from "./paint-wait";
 import {
@@ -42,6 +44,8 @@ export interface SessionOptions {
   cpuRate?: number;
   /** network emulation profile (bytes/s, ms), or null for none */
   netProfile?: NetProfile | null;
+  /** the HTTP cache for the run (see CacheMode); unset leaves it as the context has it */
+  cache?: CacheMode | null;
   /** add per-selector SelectorStats to the trace (requires trace) */
   cssStats?: boolean;
   /** capture a Chrome trace, streamed to tracePath */
@@ -498,25 +502,18 @@ export async function startSession(
     for (const p of early) accumulator.add(p);
 
     await client.send("Performance.enable");
-    if (cpuRate > 1)
-      await client.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
-    const netConditions = opts.netProfile
-      ? { offline: false, ...opts.netProfile }
-      : undefined;
+    const emulation = targetEmulation({ cpuRate, netProfile: opts.netProfile ?? null, cache: opts.cache ?? null });
     const network = await startNetworkCapture(client, {
       childTargets: opts.oopif !== false,
       // An OOPIF runs in its own renderer and its requests on its own target:
       // throttling set on the page's session does not reach it.
       onChild: async (child) => {
-        if (cpuRate > 1)
-          await child.send("Emulation.setCPUThrottlingRate", { rate: cpuRate }).catch(() => {});
-        if (netConditions)
-          await child.send("Network.emulateNetworkConditions", netConditions).catch(() => {});
+        for (const c of emulation) await child.send(c.method, c.params).catch(() => {});
       },
     });
-    if (netConditions) {
-      await client.send("Network.emulateNetworkConditions", netConditions);
-    }
+    const pageTarget = cdpEndpoint(client);
+    for (const c of emulation) await pageTarget.send(c.method, c.params);
+    if (opts.cache === "cold") await client.send("Network.clearBrowserCache");
     const finishTrace =
       opts.trace && opts.tracePath
         ? await startTrace(client, opts.tracePath, opts.cssStats ?? false, opts.compositing === true)

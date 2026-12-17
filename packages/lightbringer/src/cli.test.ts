@@ -35,3 +35,22 @@ describe("lightbringer run --floor (built CLI)", () => {
     }
   });
 });
+
+describe("lightbringer run --cache / --net-loss (built CLI)", () => {
+  it.each([
+    [["--cache", "hot"], '[lightbringer] --cache "hot": cold, warm or disabled'],
+    [["--net-loss", "0"], '[lightbringer] --net-loss "0": a percent in (0, 100]'],
+    [["--net-loss", "150"], '[lightbringer] --net-loss "150": a percent in (0, 100]'],
+  ])("refuses %j with exit 1 before measuring anything", (flags, message) => {
+    expect(fs.existsSync(CLI), `${CLI} is missing: run pnpm build first`).toBe(true);
+    const r = spawnSync(process.execPath, [CLI, "run", "missing.json", ...flags], { encoding: "utf8", timeout: 30_000 });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(message);
+  });
+
+  it("refuses --cache warm for an existing spec, which has no URL to load first", () => {
+    const r = spawnSync(process.execPath, [CLI, "run", "missing.spec.ts", "--cache", "warm"], { encoding: "utf8", timeout: 30_000 });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("[lightbringer] --cache warm needs a .json scenario");
+  });
+});
