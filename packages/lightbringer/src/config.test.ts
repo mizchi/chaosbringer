@@ -1,7 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { sessionOptionsFromEnv } from "./config";
-import { DEFAULT_SETTLE_TIMEOUT_MS, NET_PROFILES, netProfileByName } from "./defaults";
+import { DEFAULT_SETTLE_TIMEOUT_MS, NET_PROFILES, cacheModeByName, netProfileByName, withPacketLoss } from "./defaults";
 
 describe("sessionOptionsFromEnv", () => {
   it("defaults with an empty env", () => {
@@ -10,6 +10,7 @@ describe("sessionOptionsFromEnv", () => {
       outDir: path.resolve("perf-results"),
       cpuRate: 1,
       netProfile: null,
+      cache: null,
       cssStats: false,
       trace: false,
       coverage: false,
@@ -26,6 +27,8 @@ describe("sessionOptionsFromEnv", () => {
       PERF_OUT_DIR: "/tmp/lb-out",
       PERF_CPU: "4",
       PERF_NET: "fast-3g",
+      PERF_NET_LOSS: "2.5",
+      PERF_CACHE: "disabled",
       PERF_TRACE: "1",
       PERF_COV: "1",
       PERF_MEM: "1",
@@ -35,7 +38,8 @@ describe("sessionOptionsFromEnv", () => {
     });
     expect(o.outDir).toBe("/tmp/lb-out");
     expect(o.cpuRate).toBe(4);
-    expect(o.netProfile).toEqual(NET_PROFILES["fast-3g"]);
+    expect(o.netProfile).toEqual({ ...NET_PROFILES["fast-3g"], packetLoss: 2.5 });
+    expect(o.cache).toBe("disabled");
     expect(o.trace).toBe(true);
     expect(o.cssStats).toBe(false);
     expect(o.coverage).toBe(true);
@@ -77,5 +81,26 @@ describe("netProfileByName", () => {
     expect(netProfileByName("toString")).toBeNull();
     expect(netProfileByName(undefined)).toBeNull();
     expect(netProfileByName("")).toBeNull();
+  });
+});
+
+describe("packet loss and cache mode", () => {
+  it("adds packet loss to a preset, or to an unthrottled profile alone", () => {
+    expect(withPacketLoss(NET_PROFILES["4g"]!, "10")).toEqual({ ...NET_PROFILES["4g"], packetLoss: 10 });
+    expect(withPacketLoss(null, "10")).toEqual({ latency: 0, downloadThroughput: -1, uploadThroughput: -1, packetLoss: 10 });
+    expect(sessionOptionsFromEnv({ PERF_NET_LOSS: "5" }).netProfile).toEqual({ latency: 0, downloadThroughput: -1, uploadThroughput: -1, packetLoss: 5 });
+  });
+
+  it("leaves the profile alone without a loss in (0, 100]", () => {
+    for (const loss of [undefined, "", "0", "-1", "101", "abc"]) {
+      expect(withPacketLoss(NET_PROFILES["4g"]!, loss)).toEqual(NET_PROFILES["4g"]);
+      expect(withPacketLoss(null, loss)).toBeNull();
+    }
+  });
+
+  it("resolves cache modes and rejects anything else", () => {
+    expect(cacheModeByName("cold")).toBe("cold");
+    expect(cacheModeByName("disabled")).toBe("disabled");
+    for (const name of ["warm", "COLD", "toString", "", undefined]) expect(cacheModeByName(name)).toBeNull();
   });
 });
