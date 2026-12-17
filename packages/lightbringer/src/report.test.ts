@@ -490,3 +490,68 @@ describe("logSummary's live heap", () => {
     expect(out).toContain("    128KB  (V8 API)\n");
   });
 });
+
+describe("buildReport's navigation", () => {
+  const NO = -1;
+  const navTiming = { requestTime: 0.003, proxyStart: NO, proxyEnd: NO, dnsStart: 1, dnsEnd: 11, connectStart: 11, connectEnd: 41, sslStart: 21, sslEnd: 41, sendStart: 41.5, sendEnd: 42, receiveHeadersStart: 92, receiveHeadersEnd: 93 };
+  const navReqs = (over: Partial<NetReq> = {}): NetReq[] => {
+    const reqs = oldShapeReqs();
+    reqs[0] = { ...reqs[0]!, mainFrame: true, loaderId: "L1", timing: navTiming, ...over };
+    return reqs;
+  };
+  const withNav = (entries: AccumulatedEntries, navigationType: string): AccumulatedEntries => ({
+    ...entries,
+    documents: entries.documents.map((d) => ({ ...d, navigationType })),
+  });
+
+  it("gives a single-document run a top-level navigation and changes nothing else", () => {
+    // the same requests and document without the main-frame mark and navigation type
+    const plain = navReqs({ redirectCount: 1, redirectMs: 30, mainFrame: undefined, loaderId: undefined });
+    const before = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], plain);
+    const report = buildReport("t", "http://x.test/", withNav(entriesWithLcp("http://x.test/hero.jpg"), "navigate"), [rawSpan], navReqs({ redirectCount: 1, redirectMs: 30 }));
+    expect(report.navigation).toEqual({ type: "navigate", redirectCount: 1, redirectMs: 30, queueMs: 4, dnsMs: 10, connectMs: 10, tlsMs: 20, waitMs: 50 });
+    expect(before).not.toHaveProperty("navigation");
+    const { navigation: _n, ...rest } = report;
+    void _n;
+    expect(JSON.stringify(rest)).toBe(JSON.stringify(before));
+  });
+
+  it("puts each document's navigation on it when there is more than one", () => {
+    const entries = entriesWithLcp("http://x.test/hero.jpg");
+    const two: AccumulatedEntries = {
+      ...entries,
+      documents: [
+        { url: "http://x.test/a", timeOrigin: T - 1000, vitals: {}, navigationType: "navigate" },
+        { ...entries.documents[0]!, navigationType: "back_forward" },
+      ],
+    };
+    const report = buildReport("t", "http://x.test/", two, [rawSpan], navReqs({ bfcacheNotUsed: [{ reason: "UnloadHandlerExistsInMainFrame", type: "PageSupportNeeded" }] }));
+    expect(report).not.toHaveProperty("navigation");
+    expect(report.documents?.map((d) => d.navigation?.type)).toEqual(["navigate", "back_forward"]);
+    expect(report.documents?.[1]?.navigation?.bfcache).toEqual([{ reason: "UnloadHandlerExistsInMainFrame", type: "PageSupportNeeded" }]);
+  });
+
+  it("prints the breakdown and a bfcache line on a miss", () => {
+    const out = summaryOf(buildReport("t", "http://x.test/", withNav(entriesWithLcp("http://x.test/hero.jpg"), "back_forward"), [rawSpan], navReqs({
+      redirectCount: 1, redirectMs: 30,
+      bfcacheNotUsed: [{ reason: "UnloadHandlerExistsInMainFrame", type: "PageSupportNeeded" }, { reason: "MainResourceHasCacheControlNoStore", type: "PageSupportNeeded" }],
+    })));
+    expect(out).toContain("    nav    back_forward  redirect 1 (30ms) / queue 4 / dns 10 / connect 10 / tls 20 / server 50ms");
+    expect(out).toContain("    bfcache not restored: UnloadHandlerExistsInMainFrame, MainResourceHasCacheControlNoStore");
+  });
+
+  it("says when the bfcache was disabled by the launch", () => {
+    const out = summaryOf(buildReport("t", "http://x.test/", withNav(entriesWithLcp("http://x.test/hero.jpg"), "back_forward"), [rawSpan], navReqs({
+      bfcacheNotUsed: [{ reason: "BackForwardCacheDisabledByCommandLine", type: "Circumstantial" }],
+    })));
+    expect(out).toContain("    bfcache disabled (launched with --disable-back-forward-cache)");
+  });
+
+  it("prints a prerender activation without a breakdown", () => {
+    const entries = entriesWithLcp("http://x.test/hero.jpg");
+    const pre: AccumulatedEntries = { ...entries, documents: [{ ...entries.documents[0]!, navigationType: "navigate", activationStart: 412.3 }] };
+    const out = summaryOf(buildReport("t", "http://x.test/", pre, [rawSpan], navReqs()));
+    expect(out).toContain("    nav    navigate  prerendered, activated at 412.3ms");
+    expect(out).not.toContain("server 50ms");
+  });
+});
