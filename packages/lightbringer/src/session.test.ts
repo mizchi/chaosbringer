@@ -74,6 +74,44 @@ describe("startSession binding teardown", () => {
   });
 });
 
+describe("startSession cache modes", () => {
+  const page = () =>
+    ({
+      on() {},
+      off() {},
+      coverage: undefined,
+      url: () => "http://localhost/",
+      isClosed: () => false,
+      async addInitScript() {
+        return { dispose: async () => {} };
+      },
+      async evaluate() {
+        return null;
+      },
+    }) as unknown as Page;
+  const opts = { oopif: false, awaitPaint: false, installCollector: false } as const;
+
+  it("clears the browser cache once, before measuring, for a cold run", async () => {
+    const { client, log } = fakeClient();
+    const s = await startSession(page(), client, { ...opts, cache: "cold" });
+    expect(log.filter((m) => m === "Network.clearBrowserCache")).toHaveLength(1);
+    expect(log).not.toContain("Network.setCacheDisabled");
+    await s.finish("cold");
+  });
+
+  it("disables the cache for a run with the cache disabled, and touches nothing by default", async () => {
+    const a = fakeClient();
+    const s = await startSession(page(), a.client, { ...opts, cache: "disabled" });
+    expect(a.log).toContain("Network.setCacheDisabled");
+    expect(a.log).not.toContain("Network.clearBrowserCache");
+    await s.finish("disabled");
+    const b = fakeClient();
+    const t = await startSession(page(), b.client, opts);
+    expect(b.log.filter((m) => m.includes("Cache"))).toEqual([]);
+    await t.finish("default");
+  });
+});
+
 describe("startSession heap sampling", () => {
   const page = () =>
     ({
