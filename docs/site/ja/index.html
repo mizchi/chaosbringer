@@ -120,7 +120,7 @@ footer{color:var(--mute);font-size:14px}footer a{color:inherit}
 
 <section class="band alt" id="network"><div class="wrap">
 <h2>リクエスト 1 件ごとに取れるネットワークのデータ</h2>
-<p>lightbringer の recorder が、ページと別プロセスの iframe の CDP <code>Network</code> イベントから拾う値です。リダイレクトの連鎖は最後の 1 件として数えます。CDP が返さなかった値は 0 で埋めずに欠けたままにします。例外は <code>durationMs</code> と <code>kb</code> で、未完了のリクエストでは 0 になり <code>unfinished</code> が付きます。リクエストボディ、cookie、リクエストヘッダは記録しません。</p>
+<p>lightbringer の recorder が、ページと別プロセスの iframe の CDP <code>Network</code> イベントから拾う値です。リダイレクトの連鎖は最後の 1 件として数えます。CDP が返さなかった値は 0 で埋めずに欠けたままにします。例外は <code>durationMs</code> と <code>kb</code> です。未完了のリクエストでは両方が 0 になって <code>unfinished</code> が付き、失敗したリクエストでは <code>kb</code> が 0 になって <code>failed</code> が付きます。リクエストボディ、cookie、リクエストヘッダは記録しません。</p>
 <div class="scroll"><table class="stack"><thead><tr><th>データ</th><th>CDP の出どころ</th><th>レポート上の場所</th><th>欠けるとき</th></tr></thead><tbody id="net"></tbody></table></div>
 </div></section>
 
@@ -218,7 +218,7 @@ rows('rules',[
 rows('net',[
 ['URL、種類、開始時刻','`requestWillBeSent` の `request.url`、`type`、`timestamp` / `wallTime`','`requests[]` の `url`、`type`、`startOffsetMs`','なし'],
 ['呼び出し元','`requestWillBeSent` の `initiator`','`requests[]` の `initiator`、`byInitiator`','CDP が返さない'],
-['終了時刻、転送量','`loadingFinished` の `timestamp`、`encodedDataLength`','`requests[]` の `durationMs`、`kb`、span の `busyMs`、`settledMs`','欠けない。未完了なら `durationMs` と `kb` が 0 で `unfinished` 付き。失敗なら `durationMs` は失敗まで、`kb` は 0'],
+['終了時刻、転送量','`loadingFinished` の `timestamp`、`encodedDataLength`','`requests[]` の `durationMs`、`kb`、span の `busyMs`、`settledMs`','`requests[]` の項目は欠けない。未完了なら `durationMs` と `kb` が 0 で `unfinished` 付き。失敗なら `durationMs` は失敗まで、`kb` は 0。span の `settledMs` は、完了も失敗もしたリクエストが 1 件も無いと欠ける'],
 ['失敗時刻','`loadingFailed` の `timestamp`','`requests[]` の `failed`','完了した'],
 ['MIME type','`responseReceived` の `response.mimeType`','`media.uncompressed`、`networkAudit`','応答なし'],
 ['キャッシュから返ったか','`responseReceived` の `fromDiskCache` ほか、`requestServedFromCache`','`fromCacheCount`','通信した。Service Worker の応答は、取得元にかかわらずキャッシュ扱い'],

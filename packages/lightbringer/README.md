@@ -359,13 +359,14 @@ What the recorder keeps for each request, from the CDP `Network` events it
 listens to on the page's target and each out-of-process iframe's. A redirect
 chain is one request, its last hop. A field CDP did not report is absent,
 not 0, except `durationMs` and `kb`: an unfinished request reads 0 for both
-and is marked `unfinished`.
+and is marked `unfinished`, and a failed one reads `kb` 0 and is marked
+`failed`.
 
 | data | CDP source | in the report | absent when |
 |---|---|---|---|
 | URL, resource type, start time | `requestWillBeSent` `request.url`, `type`, `timestamp` / `wallTime` | `requests[]` `url`, `type`, `startOffsetMs` | never |
 | initiator (script frame or parser location) | `requestWillBeSent` `initiator` | `requests[]` `initiator`, `byInitiator` | CDP gave none |
-| end time, transfer size | `loadingFinished` `timestamp`, `encodedDataLength` | `requests[]` `durationMs`, `kb`; span `busyMs`, `settledMs`, `encodedKB` | never: an unfinished request reads `durationMs` 0 and `kb` 0 with `unfinished`; a failed one runs `durationMs` to the failure, with `kb` 0 and `failed` |
+| end time, transfer size | `loadingFinished` `timestamp`, `encodedDataLength` | `requests[]` `durationMs`, `kb`; span `busyMs`, `settledMs`, `encodedKB` | `requests[]` fields never: an unfinished request reads `durationMs` 0 and `kb` 0 with `unfinished`; a failed one runs `durationMs` to the failure, with `kb` 0 and `failed`. Span `settledMs` is absent when none of the span's requests finished or failed |
 | failure time | `loadingFailed` `timestamp` | `requests[]` `failed`, `durationMs` | the request finished |
 | MIME type | `responseReceived` `response.mimeType` | `media.uncompressed`, `networkAudit` (`compression`) | no response |
 | served from cache | `responseReceived` `fromDiskCache` / `fromPrefetchCache` / `fromServiceWorker`, `requestServedFromCache` | `fromCacheCount` | fetched from the network; every service-worker response counts as from cache, even one the worker fetched from the network |
