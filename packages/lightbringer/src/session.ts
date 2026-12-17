@@ -51,6 +51,13 @@ export interface SessionOptions {
   coverage?: boolean;
   /** force a GC at span boundaries (retained-only memory deltas) */
   memGc?: boolean;
+  /**
+   * report `softNavigations`, each soft navigation's vitals (default false).
+   * It registers web-vitals' callbacks a second time in the page, which adds
+   * event listeners: `jsEventListeners` reads higher with it on. The page's
+   * collector is installed by its first session, with that session's choice.
+   */
+  softNavigations?: boolean;
   /** max time to wait for settle before marking a span capped (ms, default 5000) */
   settleTimeoutMs?: number;
   /** default settle for measure()/end() (default: two animation frames) */
@@ -124,7 +131,7 @@ const bindingUsers = new WeakMap<CDPSession, number>();
  */
 const pageSessions = new WeakMap<Page, { users: number; script?: Promise<unknown> }>();
 
-const collectorScriptCache = new Map<boolean, string>();
+const collectorScriptCache = new Map<string, string>();
 
 /**
  * The complete in-page collector (web-vitals IIFE + collector invocation) as an
@@ -135,17 +142,21 @@ const collectorScriptCache = new Map<boolean, string>();
  *
  * `frames: false` leaves the rAF frame probe off until a span begins (see
  * PerfStore.startFrames), for a collector that is installed on every page but
- * only occasionally measured. Default true.
+ * only occasionally measured. Default true. `softNavigations: true` also
+ * measures each soft navigation's vitals (see SessionOptions.softNavigations).
  */
 export function collectorInitScript(opts: CollectorOptions = {}): string {
   const frames = opts.frames !== false;
-  let script = collectorScriptCache.get(frames);
+  const softNavigations = opts.softNavigations === true;
+  const key = `${frames} ${softNavigations}`;
+  let script = collectorScriptCache.get(key);
   if (script === undefined) {
     // The options object is inlined as a literal: the collector runs inside the
     // page, so it cannot close over anything on the node side.
-    const arg = frames ? "" : JSON.stringify({ frames: false });
+    const literal = { ...(frames ? {} : { frames: false }), ...(softNavigations ? { softNavigations: true } : {}) };
+    const arg = Object.keys(literal).length > 0 ? JSON.stringify(literal) : "";
     script = `${webVitalsIife()}\n;(${browserCollector.toString()})(${arg});\n`;
-    collectorScriptCache.set(frames, script);
+    collectorScriptCache.set(key, script);
   }
   return script;
 }
@@ -396,7 +407,7 @@ export async function startSession(
   shared.users++;
   pageSessions.set(page, shared);
   if (opts.installCollector !== false && !shared.script)
-    shared.script = page.addInitScript({ content: collectorInitScript() });
+    shared.script = page.addInitScript({ content: collectorInitScript({ softNavigations: opts.softNavigations === true }) });
   bindingUsers.set(client, (bindingUsers.get(client) ?? 0) + 1);
   client.on("Runtime.bindingCalled", onBinding);
 

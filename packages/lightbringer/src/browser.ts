@@ -241,6 +241,12 @@ export interface CollectorOptions {
    * measures.
    */
   frames?: boolean;
+  /**
+   * Also measure each soft navigation's vitals (default false): web-vitals'
+   * callbacks are registered a second time with reportSoftNavs, which adds
+   * their event listeners to the page and so moves `jsEventListeners`.
+   */
+  softNavigations?: boolean;
 }
 
 export function browserCollector(opts?: CollectorOptions) {
@@ -340,7 +346,29 @@ export function browserCollector(opts?: CollectorOptions) {
     (PerformanceObserver as unknown as { supportedEntryTypes?: readonly string[] }).supportedEntryTypes?.includes(
       "soft-navigation",
     ) === true;
-  if (wv && softNavSupported) {
+  const softNavOn = !!wv && softNavSupported && opts?.softNavigations === true;
+  const softNav = (id: number, url: unknown, startTime: unknown) => {
+    let nav = softNavs.get(id);
+    if (!nav) {
+      nav = { url: typeof url === "string" ? url : "", startTime: typeof startTime === "number" ? startTime : 0, vitals: {} };
+      softNavs.set(id, nav);
+      if (softNavs.size > SOFT_NAV_MAX) softNavs.delete(softNavs.keys().next().value!);
+    }
+    return nav;
+  };
+  // The soft-navigation entry itself, read by flush() too: web-vitals' own
+  // observer callbacks run asynchronously, so a route change right before the
+  // final drain could otherwise miss its FCP. Same formula as web-vitals.
+  const drainSoftNav = (entries: PerformanceEntryList) => {
+    for (const e of entries as unknown as Array<{ navigationId?: unknown; name: string; startTime: number; presentationTime?: number; paintTime?: number }>) {
+      if (typeof e.navigationId !== "number") continue;
+      const nav = softNav(e.navigationId, e.name, e.startTime);
+      if (nav.vitals.FCP) continue;
+      const value = Math.max((e.presentationTime || e.paintTime || 0) - e.startTime, 0);
+      nav.vitals.FCP = { name: "FCP", value, rating: value <= 1800 ? "good" : value <= 3000 ? "needs-improvement" : "poor" };
+    }
+  };
+  if (softNavOn) {
     const recordSoft = (m: BrowserMetric) => {
       const s = m as BrowserMetric & {
         navigationType?: unknown;
@@ -349,17 +377,7 @@ export function browserCollector(opts?: CollectorOptions) {
         navigationStartTime?: unknown;
       };
       if (s.navigationType !== "soft-navigation" || typeof s.navigationId !== "number") return;
-      let nav = softNavs.get(s.navigationId);
-      if (!nav) {
-        nav = {
-          url: typeof s.navigationURL === "string" ? s.navigationURL : "",
-          startTime: typeof s.navigationStartTime === "number" ? s.navigationStartTime : 0,
-          vitals: {},
-        };
-        softNavs.set(s.navigationId, nav);
-        if (softNavs.size > SOFT_NAV_MAX) softNavs.delete(softNavs.keys().next().value!);
-      }
-      nav.vitals[m.name] = m;
+      softNav(s.navigationId, s.navigationURL, s.navigationStartTime).vitals[m.name] = m;
     };
     const soft = { reportAllChanges: true, reportSoftNavs: true };
     wv.onLCP(recordSoft, soft);
@@ -577,6 +595,7 @@ export function browserCollector(opts?: CollectorOptions) {
   // Shift callbacks are batched per frame, and a drain payload with nothing
   // else buffered is small: an accepted cost on continuously shifting pages.
   observe(drainLayoutShift, { type: "layout-shift", buffered: true });
+  if (softNavOn) observe(drainSoftNav, { type: "soft-navigation", buffered: true } as PerformanceObserverInit);
 
   store.flush = () => {
     for (const obs of observers) {
@@ -588,6 +607,7 @@ export function browserCollector(opts?: CollectorOptions) {
       else if (type === "measure") drainMeasure(records);
       else if (type === "event" || type === "first-input") drainEvent(records);
       else if (type === "layout-shift") drainLayoutShift(records);
+      else if (type === "soft-navigation") drainSoftNav(records);
     }
   };
 

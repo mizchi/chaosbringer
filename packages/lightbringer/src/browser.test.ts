@@ -392,7 +392,7 @@ describe("browserCollector soft navigations", () => {
   it("keeps each soft navigation's metrics apart from the page's vitals", () => {
     const { win } = installObservers(undefined, ["soft-navigation", "largest-contentful-paint"]);
     const wv = stubWebVitals(win);
-    browserCollector({ frames: false });
+    browserCollector({ frames: false, softNavigations: true });
     wv.hard("LCP")!({ name: "LCP", value: 900, rating: "poor" });
     wv.soft("LCP")!({ name: "LCP", value: 900, rating: "poor", navigationType: "navigate", navigationId: 1 });
     wv.soft("FCP")!(softMetric("FCP", 47, 7, "http://x.test/a", 488.7));
@@ -416,10 +416,29 @@ describe("browserCollector soft navigations", () => {
     expect(win.__perf!.drain!().softNavigations).toHaveLength(2);
   });
 
+  it("takes a soft navigation's FCP from its entry at flush, before web-vitals' callback ran, which then wins", () => {
+    const { win, queue } = installObservers(undefined, ["soft-navigation"]);
+    const wv = stubWebVitals(win);
+    browserCollector({ frames: false, softNavigations: true });
+    queue("soft-navigation", { entryType: "soft-navigation", name: "http://x.test/a", startTime: 488.7, duration: 47, navigationId: 7, presentationTime: 536, paintTime: 533.5 } as never);
+    const first = win.__perf!.drain!().softNavigations!;
+    expect(first).toEqual([{ navigationId: 7, url: "http://x.test/a", startTime: 488.7, vitals: { FCP: { name: "FCP", value: 536 - 488.7, rating: "good", attribution: {} } } }]);
+    wv.soft("FCP")!(softMetric("FCP", 47.3, 7, "http://x.test/a", 488.7));
+    expect(win.__perf!.drain!().softNavigations![0]!.vitals.FCP!.value).toBe(47.3);
+  });
+
+  it("registers no soft-navigation callbacks unless asked: they add event listeners to the page", () => {
+    const { win } = installObservers(undefined, ["soft-navigation"]);
+    const wv = stubWebVitals(win);
+    browserCollector({ frames: false });
+    expect(wv.regs.some((r) => r.opts?.reportSoftNavs)).toBe(false);
+    expect(win.__perf!.drain!()).not.toHaveProperty("softNavigations");
+  });
+
   it("registers no soft-navigation callbacks, and drains none, where the browser has no soft navigations", () => {
     const { win } = installObservers(undefined, ["largest-contentful-paint"]);
     const wv = stubWebVitals(win);
-    browserCollector({ frames: false });
+    browserCollector({ frames: false, softNavigations: true });
     expect(wv.regs.some((r) => r.opts?.reportSoftNavs)).toBe(false);
     expect(win.__perf!.drain!()).not.toHaveProperty("softNavigations");
   });
@@ -427,7 +446,7 @@ describe("browserCollector soft navigations", () => {
   it("keeps the latest 50 soft navigations", () => {
     const { win } = installObservers(undefined, ["soft-navigation"]);
     const wv = stubWebVitals(win);
-    browserCollector({ frames: false });
+    browserCollector({ frames: false, softNavigations: true });
     for (let i = 1; i <= 52; i++) wv.soft("FCP")!(softMetric("FCP", 10, i, `http://x.test/${i}`, i * 100));
     const navs = win.__perf!.drain!().softNavigations!;
     expect(navs).toHaveLength(50);

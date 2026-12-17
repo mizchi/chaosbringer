@@ -332,7 +332,8 @@ Use it, not `memory.documentsDelta`, to tell a navigating step: under
 `PERF_MEM=1` the forced GC at span end collects the document left behind before
 the reading, so `documentsDelta` reads 0 on a navigation.
 
-**Soft navigations (single-page apps).** A same-document route change the
+**Soft navigations (single-page apps, `PERF_SOFTNAV=1`, `--soft-nav`,
+`softNavigations: true`).** A same-document route change the
 browser attributes to an interaction (a click that pushes a history entry and
 repaints the page's content) is a soft navigation: Chromium reports
 `soft-navigation` entries by default since 151, no launch flag. The collector
@@ -344,8 +345,14 @@ its document's `timeOrigin`; `vitals` are FCP, LCP, INP and CLS measured from
 that start, as web-vitals reports them for a soft navigation (no TTFB; an
 element that stays across the route change is not repainted, so it does not
 count toward FCP / LCP; INP covers only the interactions after it). The latest
-50 per document are kept. Absent when the browser reported none, and in browsers
-without `soft-navigation` entries. The summary prints a line per soft navigation
+50 per document are kept. Absent when the browser reported none, in browsers
+without `soft-navigation` entries, and unless asked: the second set of callbacks
+adds web-vitals' event listeners to the page, so `jsEventListeners` reads
+higher with it on (about 15 per document in this repo's crawl fixture). The
+page's collector is installed by its first session, with that session's
+choice. A soft navigation is reported once its first paint is presented: one
+started right before `finish()` outside a span, with nothing waiting for that
+paint, can be missed (a span's settle waits for it). The summary prints a line per soft navigation
 under `soft navigations`. Report-only: no budget, median or `regress`.
 
 > **Behaviour change:** `finish()` used to leave the binding, the collector and
@@ -443,7 +450,7 @@ next to the slugs; `--gate` reads only the slugs, so a file written before it
 gates as before. Step fields: `goto`, `click`, `fill`+`text`, `press`, `drag`+`by`,
 `waitFor`, `wait`, and a per-step `settle` (`networkidle` (default) / `load` /
 `raf` / a number of ms). Flags: `--repeat N`, `--out DIR`, `--gpu`, `--cpu N`,
-`--net slow-3g|fast-3g|4g`, `--cov`, `--mem`, `--css`, `--trace`, `--headed`.
+`--net slow-3g|fast-3g|4g`, `--cov`, `--mem`, `--soft-nav`, `--css`, `--trace`, `--headed`.
 
 The CLI bundles Playwright; the browser binary is the only prerequisite
 (`npx playwright install chromium`). For CI integration or app-code spans, use the
@@ -464,7 +471,7 @@ pnpm dlx lightbringer run e2e/ --config playwright.config.ts --repeat 5 --emit-b
 It works by injecting a Node loader that swaps the spec's `@playwright/test` `test`
 for the auto-instrumented one (the same as `lightbringer/auto`), so each
 `page.goto` / `getByRole(...).click()` becomes a span. `--config`, `--repeat`
-(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--cov/--css/--trace/--net`)
+(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--soft-nav/--cov/--css/--trace/--net`)
 are forwarded; `--emit-budgets` / `--gate` work per spec file. Same caveat as
 auto-span: a span is one action's own cost, not "until the next assertion".
 
@@ -910,7 +917,7 @@ logSummary(report);
 ```
 
 `SessionOptions`: `cpuRate`, `netProfile`, `trace` + `tracePath`, `cssStats`,
-`coverage`, `memGc`, `settleTimeoutMs`, `settle`, `installCollector`,
+`coverage`, `memGc`, `softNavigations`, `settleTimeoutMs`, `settle`, `installCollector`,
 `evaluateTimeoutMs`, `oopif` (count out-of-process iframes' network, default
 `true`), `awaitPaint` (below, default `true`), `excludeCurrentDocument` (above,
 default `false`). The fixture and CLI map the `PERF_*` env vars onto these
@@ -997,7 +1004,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `--gpu` | hardware GL (real GPU / paint numbers) |
 | `--cpu N` | throttle CPU N× |
 | `--net slow-3g\|fast-3g\|4g` | network emulation |
-| `--mem` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
+| `--mem` / `--soft-nav` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
 | `--headed` | show the browser |
 
 ### Env flags (test-fixture mode)
@@ -1009,6 +1016,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `PERF_CPU=N` | throttle the CPU N× |
 | `PERF_NET=slow-3g\|fast-3g\|4g` | network emulation |
 | `PERF_MEM=1` | force GC at span boundaries (retained-only memory deltas) |
+| `PERF_SOFTNAV=1` | per-route vitals of soft navigations (adds web-vitals' listeners to the page) |
 | `PERF_CSS=1` | per-selector SelectorStats in the trace (implies a trace) |
 | `PERF_COV=1` | record JS + CSS coverage across the scenario |
 | `PERF_ASSERT=1` | inline budget gate — fail the test in teardown on a single run |
