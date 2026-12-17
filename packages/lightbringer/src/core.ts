@@ -109,6 +109,8 @@ export type {
   SpanLayoutShiftSource,
   NetworkReport,
   NetworkAudit,
+  CompositingReport,
+  NonCompositedAnimation,
   NetworkAdvice,
   NetworkAdviceKind,
   OriginStat,

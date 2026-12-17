@@ -13,6 +13,7 @@ import type {
 } from "./analyze/vitals";
 import type { NetworkFindings } from "./analyze/request-findings";
 import type { NetworkAudit } from "./analyze/network-audit";
+import type { CompositingReport } from "./analyze/compositing";
 
 // ---------------------------------------------------------------------------
 // Report types (the contract layer). The per-domain fragment types
@@ -181,6 +182,12 @@ export interface PerfReport {
    * one document was observed (the top-level `vitals` are the last one's).
    */
   documents?: DocumentReport[];
+  /**
+   * Animations that ran on the main thread instead of the compositor, and the
+   * page's layer count with why its layers exist. Only with `compositing`
+   * (PERF_COMPOSITING=1, --compositing). Report-only.
+   */
+  compositing?: CompositingReport;
   /** memory growth across repeated steps (from measureRepeat); leak signal */
   trends?: MemoryTrend[];
   tracePath?: string;

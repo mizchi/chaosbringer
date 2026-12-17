@@ -335,13 +335,16 @@ export async function startTrace(
   client: CDPSession,
   tracePath: string,
   cssStats: boolean = false,
-): Promise<() => Promise<{ renderEvents: TraceEvent[] }>> {
+  /** also trace blink.animations and keep its Animation events in memory (compositing) */
+  animations: boolean = false,
+): Promise<() => Promise<{ renderEvents: TraceEvent[]; animationEvents: TraceEvent[] }>> {
   // A heavy page emits tens-to-hundreds of MB of trace events. Holding them all
   // in a JS array and JSON.stringify-ing at the end peaks at 2x that in heap and
   // OOMs. Instead: stream every event straight to disk for the drilldown, and
   // keep in memory only the handful aggregation needs (Paint / GPUTask, used to
   // fill per-span paint/GPU). The drilldown reads the file when it needs the rest.
   const renderEvents: TraceEvent[] = [];
+  const animationEvents: TraceEvent[] = [];
   const out = fs.createWriteStream(tracePath);
   out.write("[");
   let wroteAny = false;
@@ -363,6 +366,8 @@ export async function startTrace(
       wroteAny = true;
       if (ev.ph === "X" && (ev.name === "Paint" || ev.name === "GPUTask")) {
         renderEvents.push(ev);
+      } else if (animations && ev.name === "Animation") {
+        animationEvents.push(ev);
       }
     }
     if (chunk) out.write(chunk);
@@ -381,6 +386,7 @@ export async function startTrace(
       "disabled-by-default-v8.cpu_profiler",
       // per-selector style-recalc match stats (SelectorStats); opt-in, expensive
       ...(cssStats ? ["disabled-by-default-blink.debug"] : []),
+      ...(animations ? [ANIMATION_CATEGORY] : []),
     ].join(","),
   });
   return async () => {
@@ -393,6 +399,83 @@ export async function startTrace(
     await new Promise<void>((resolve, reject) => {
       out.end("]", () => (writeError ? reject(writeError) : resolve()));
     });
-    return { renderEvents };
+    return { renderEvents, animationEvents };
   };
+}
+
+/** The trace category whose Animation events say why an animation was not composited. */
+const ANIMATION_CATEGORY = "blink.animations";
+
+/**
+ * Trace blink.animations alone, for the compositing report when no full trace
+ * runs. Its events are few, so they stay in memory. Undefined when tracing
+ * cannot start (the browser is already tracing for someone else).
+ */
+export async function startAnimationTrace(client: CDPSession): Promise<(() => Promise<TraceEvent[]>) | undefined> {
+  const events: TraceEvent[] = [];
+  const onData = (e: unknown) => {
+    for (const ev of (e as { value: TraceEvent[] }).value) if (ev.name === "Animation") events.push(ev);
+  };
+  client.on("Tracing.dataCollected", onData);
+  try {
+    await client.send("Tracing.start", { transferMode: "ReportEvents", categories: ANIMATION_CATEGORY });
+  } catch {
+    client.off("Tracing.dataCollected", onData);
+    return undefined;
+  }
+  return async () => {
+    const done = new Promise<void>((resolve) => client.once("Tracing.tracingComplete", () => resolve()));
+    await client.send("Tracing.end");
+    await done;
+    client.off("Tracing.dataCollected", onData);
+    return events;
+  };
+}
+
+/** Compositing reasons are asked one layer at a time: a page with thousands of layers is sampled. */
+const MAX_LAYERS_ASKED = 200;
+/** How long to wait for the layer tree once a frame was forced. */
+const LAYER_TREE_WAIT_MS = 1000;
+
+/**
+ * The current document's layer count and the compositing reasons of up to 200
+ * of its layers (LayerTree domain). Undefined when the domain is unavailable
+ * or no layer tree arrived.
+ *
+ * Read once, at the end, rather than watched: LayerTree.enable does not
+ * survive a cross-process navigation, and it reports a tree only when a frame
+ * is drawn, so a still page would report none. A 1x1 screenshot draws one.
+ */
+export async function readLayers(
+  client: CDPSession,
+): Promise<{ count: number; reasons: Record<string, number> } | undefined> {
+  const target = cdpEndpoint(client);
+  let onChange: ((e: { layers?: Array<{ layerId: string }> }) => void) | undefined;
+  const tree = new Promise<Array<{ layerId: string }> | undefined>((resolve) => {
+    // An event without `layers` means the tree did not change.
+    onChange = (e) => {
+      if (e.layers) resolve(e.layers);
+    };
+    target.on("LayerTree.layerTreeDidChange", onChange);
+    setTimeout(() => resolve(undefined), LAYER_TREE_WAIT_MS);
+  });
+  try {
+    await target.send("LayerTree.enable");
+    await target.send("Page.captureScreenshot", { clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 } }).catch(() => {});
+    const layers = await tree;
+    if (!layers) return undefined;
+    const reasons: Record<string, number> = {};
+    for (const l of layers.slice(0, MAX_LAYERS_ASKED)) {
+      const r = (await target.send("LayerTree.compositingReasons", { layerId: l.layerId }).catch(() => undefined)) as
+        | { compositingReasonIds?: string[] }
+        | undefined;
+      for (const id of r?.compositingReasonIds ?? []) reasons[id] = (reasons[id] ?? 0) + 1;
+    }
+    return { count: layers.length, reasons };
+  } catch {
+    return undefined;
+  } finally {
+    target.off("LayerTree.layerTreeDidChange", onChange!);
+    await target.send("LayerTree.disable").catch(() => {});
+  }
 }

@@ -64,6 +64,8 @@ export type EnvSessionOptions = SessionOptions & {
    * memory deltas reflect *retained* memory. Off by default: the GC adds wall time.
    */
   memGc: boolean;
+  /** PERF_COMPOSITING=1: report non-composited animations and the layer count (see SessionOptions.compositing) */
+  compositing: boolean;
   /** PERF_SETTLE_TIMEOUT (ms, default 5000) */
   settleTimeoutMs: number;
   /** PERF_ASSERT=1 fails the test inline on a budget violation */
@@ -86,6 +88,7 @@ export function sessionOptionsFromEnv(
     trace: env.PERF_TRACE === "1" || cssStats,
     coverage: env.PERF_COV === "1",
     memGc: env.PERF_MEM === "1",
+    compositing: env.PERF_COMPOSITING === "1",
     settleTimeoutMs: Number(env.PERF_SETTLE_TIMEOUT ?? String(DEFAULT_SETTLE_TIMEOUT_MS)),
     assert: env.PERF_ASSERT === "1",
   };
@@ -99,7 +102,7 @@ export function sessionOptionsFromEnv(
 export function toSessionOptions(
   o: Pick<
     EnvSessionOptions,
-    "cpuRate" | "netProfile" | "cssStats" | "trace" | "coverage" | "memGc" | "settleTimeoutMs"
+    "cpuRate" | "netProfile" | "cssStats" | "trace" | "coverage" | "memGc" | "compositing" | "settleTimeoutMs"
   >,
   tracePath: string,
 ): SessionOptions {
@@ -111,6 +114,7 @@ export function toSessionOptions(
     tracePath,
     coverage: o.coverage,
     memGc: o.memGc,
+    compositing: o.compositing,
     settleTimeoutMs: o.settleTimeoutMs,
   };
 }

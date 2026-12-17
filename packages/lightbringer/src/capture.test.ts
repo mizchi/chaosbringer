@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CDPSession } from "playwright";
-import { NetworkRecorder, PAGE_SCOPE, startNetworkCapture } from "./capture";
+import { NetworkRecorder, PAGE_SCOPE, readLayers, startAnimationTrace, startNetworkCapture } from "./capture";
 import { buildSpanNetwork } from "./analyze/network";
 
 // Network events of one page arrive from several CDP targets: the page's own
@@ -382,5 +382,69 @@ describe("startNetworkCapture", () => {
     await cap.stop();
     emit("Network.resourceChangedPriority", { requestId: "1", newPriority: "VeryLow", timestamp: 100.02 });
     expect(cap.requests()[0]!.priority).toBe("High");
+  });
+});
+
+/** A CDP client fake that records commands and lets a test emit events. */
+function emittingClient(answer: (method: string, params?: Record<string, unknown>) => unknown = () => ({})) {
+  const listeners = new Map<string, Set<(p: unknown) => void>>();
+  const sent: Array<[string, Record<string, unknown> | undefined]> = [];
+  const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((fn) => fn(p));
+  const client = {
+    on: (ev: string, fn: (p: unknown) => void) => void (listeners.get(ev) ?? listeners.set(ev, new Set()).get(ev)!).add(fn),
+    once: (ev: string, fn: (p: unknown) => void) => {
+      const wrap = (p: unknown) => {
+        listeners.get(ev)?.delete(wrap);
+        fn(p);
+      };
+      (listeners.get(ev) ?? listeners.set(ev, new Set()).get(ev)!).add(wrap);
+    },
+    off: (ev: string, fn: (p: unknown) => void) => void listeners.get(ev)?.delete(fn),
+    send: async (method: string, params?: Record<string, unknown>) => {
+      sent.push([method, params]);
+      const r = answer(method, params);
+      if (r instanceof Error) throw r;
+      if (method === "Tracing.end") queueMicrotask(() => emit("Tracing.tracingComplete", {}));
+      return r;
+    },
+  };
+  return { client: client as unknown as CDPSession, emit, sent, listeners };
+}
+
+describe("startAnimationTrace", () => {
+  it("traces blink.animations only and keeps its Animation events", async () => {
+    const { client, emit, sent } = emittingClient();
+    const stop = (await startAnimationTrace(client))!;
+    expect(sent[0]).toEqual(["Tracing.start", { transferMode: "ReportEvents", categories: "blink.animations" }]);
+    emit("Tracing.dataCollected", { value: [{ name: "Animation", ph: "b", ts: 1 }, { name: "Other", ph: "X", ts: 2 }] });
+    expect((await stop()).map((e) => e.name)).toEqual(["Animation"]);
+  });
+
+  it("gives up when the browser is already tracing", async () => {
+    const { client } = emittingClient((m) => (m === "Tracing.start" ? new Error("Tracing has already been started") : {}));
+    expect(await startAnimationTrace(client)).toBeUndefined();
+  });
+});
+
+describe("readLayers", () => {
+  it("forces a frame, counts the layer tree it reports and why up to 200 layers exist, then turns the domain off", async () => {
+    const reasonsOf: Record<string, string[]> = { L1: ["Viewport"], L2: ["WillChangeTransform"], L3: ["WillChangeTransform"] };
+    let emitTree: () => void = () => {};
+    const { client, emit, sent, listeners } = emittingClient((m, p) => {
+      if (m === "Page.captureScreenshot") queueMicrotask(() => emitTree());
+      return m === "LayerTree.compositingReasons" ? { compositingReasonIds: reasonsOf[p!.layerId as string] ?? [] } : {};
+    });
+    emitTree = () => {
+      emit("LayerTree.layerTreeDidChange", {}); // no layers field: unchanged, not the answer
+      emit("LayerTree.layerTreeDidChange", { layers: [{ layerId: "L1" }, { layerId: "L2" }, { layerId: "L3" }] });
+    };
+    expect(await readLayers(client)).toEqual({ count: 3, reasons: { Viewport: 1, WillChangeTransform: 2 } });
+    expect(sent.map(([m]) => m)).toEqual(["LayerTree.enable", "Page.captureScreenshot", "LayerTree.compositingReasons", "LayerTree.compositingReasons", "LayerTree.compositingReasons", "LayerTree.disable"]);
+    expect(listeners.get("LayerTree.layerTreeDidChange")?.size ?? 0).toBe(0);
+  });
+
+  it("is undefined where the LayerTree domain is unavailable", async () => {
+    const { client } = emittingClient((m) => (m === "LayerTree.enable" ? new Error("no LayerTree") : {}));
+    expect(await readLayers(client)).toBeUndefined();
   });
 });

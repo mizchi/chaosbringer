@@ -11,7 +11,8 @@ import {
 } from "./browser";
 import { PerfController } from "./controller";
 import { PerfAccumulator } from "./accumulator";
-import { startNetworkCapture, startTrace } from "./capture";
+import { readLayers, startAnimationTrace, startNetworkCapture, startTrace } from "./capture";
+import { buildCompositing } from "./analyze/compositing";
 import { buildReport, buildSpanReport, firstPartyDomainOf } from "./report";
 import {
   buildCoverage,
@@ -51,6 +52,13 @@ export interface SessionOptions {
   coverage?: boolean;
   /** force a GC at span boundaries (retained-only memory deltas) */
   memGc?: boolean;
+  /**
+   * report `compositing`: animations that could not run on the compositor
+   * (from blink.animations trace events: added to the trace when one runs,
+   * traced alone otherwise) and, at finish(), the current document's layer
+   * count with its compositing reasons (LayerTree domain)
+   */
+  compositing?: boolean;
   /** max time to wait for settle before marking a span capped (ms, default 5000) */
   settleTimeoutMs?: number;
   /** default settle for measure()/end() (default: two animation frames) */
@@ -511,8 +519,9 @@ export async function startSession(
     }
     const finishTrace =
       opts.trace && opts.tracePath
-        ? await startTrace(client, opts.tracePath, opts.cssStats ?? false)
+        ? await startTrace(client, opts.tracePath, opts.cssStats ?? false, opts.compositing === true)
         : undefined;
+    const finishAnimationTrace = opts.compositing && !finishTrace ? await startAnimationTrace(client) : undefined;
     // Coverage spans the whole scenario (resetOnNavigation:false). Chromium-only.
     if (opts.coverage && page.coverage) {
       await page.coverage.startJSCoverage({
@@ -529,9 +538,9 @@ export async function startSession(
       accumulator,
       evaluator,
     });
-    return { network, finishTrace, controller };
+    return { network, finishTrace, finishAnimationTrace, controller };
   };
-  const { network, finishTrace, controller } = await setUp().catch(async (e: unknown) => {
+  const { network, finishTrace, finishAnimationTrace, controller } = await setUp().catch(async (e: unknown) => {
     client.off("Runtime.bindingCalled", onBinding);
     await release();
     throw e;
@@ -595,9 +604,10 @@ export async function startSession(
     // Leave the OOPIF targets: a page that outlives the session (CDP attach)
     // must not keep its new iframes waiting on a client that stopped reading.
     await network.stop();
-    const renderEvents = finishTrace
-      ? (await finishTrace()).renderEvents
-      : undefined;
+    const traced = finishTrace ? await finishTrace() : undefined;
+    const renderEvents = traced?.renderEvents;
+    const animationEvents = traced?.animationEvents ?? (finishAnimationTrace ? await finishAnimationTrace() : []);
+    const layerStats = opts.compositing ? await readLayers(client) : undefined;
 
     const report = buildReport(
       title,
@@ -621,6 +631,10 @@ export async function startSession(
     )
       report.media = media;
     if (coverage) report.coverage = coverage;
+    if (opts.compositing) {
+      const compositing = buildCompositing(animationEvents, layerStats);
+      if (compositing) report.compositing = compositing;
+    }
     if (glRenderer) report.glRenderer = glRenderer;
     if (pageErrors.length) report.pageErrors = pageErrors;
     if (Object.keys(controller.vitalsBudget).length > 0)
