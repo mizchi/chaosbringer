@@ -357,18 +357,19 @@ the reading, so `documentsDelta` reads 0 on a navigation.
 
 What the recorder keeps for each request, from the CDP `Network` events it
 listens to on the page's target and each out-of-process iframe's. A redirect
-chain is one request, its last hop. Every field is absent when CDP did not
-report it; none is filled with 0.
+chain is one request, its last hop. A field CDP did not report is absent,
+not 0, except `durationMs` and `kb`: an unfinished request reads 0 for both
+and is marked `unfinished`.
 
 | data | CDP source | in the report | absent when |
 |---|---|---|---|
 | URL, resource type, start time | `requestWillBeSent` `request.url`, `type`, `timestamp` / `wallTime` | `requests[]` `url`, `type`, `startOffsetMs` | never |
 | initiator (script frame or parser location) | `requestWillBeSent` `initiator` | `requests[]` `initiator`, `byInitiator` | CDP gave none |
-| end time, transfer size | `loadingFinished` `timestamp`, `encodedDataLength` | `durationMs`, `kb`, `busyMs`, `settledMs`, `encodedKB` | still in flight (`unfinished`) or failed |
+| end time, transfer size | `loadingFinished` `timestamp`, `encodedDataLength` | `requests[]` `durationMs`, `kb`; span `busyMs`, `settledMs`, `encodedKB` | never: an unfinished request reads `durationMs` 0 and `kb` 0 with `unfinished`; a failed one runs `durationMs` to the failure, with `kb` 0 and `failed` |
 | failure time | `loadingFailed` `timestamp` | `requests[]` `failed`, `durationMs` | the request finished |
 | MIME type | `responseReceived` `response.mimeType` | `media.uncompressed`, `networkAudit` (`compression`) | no response |
-| served from cache | `responseReceived` `fromDiskCache` / `fromPrefetchCache` / `fromServiceWorker`, `requestServedFromCache` | `fromCacheCount` | fetched from the network |
-| timing phases: queue, DNS, connect, TLS, send, wait, download | `responseReceived` `response.timing` | `requests[]` `timing` | the phase did not happen (reused connection, cache hit, service-worker response), or CDP sent -1 |
+| served from cache | `responseReceived` `fromDiskCache` / `fromPrefetchCache` / `fromServiceWorker`, `requestServedFromCache` | `fromCacheCount` | fetched from the network; every service-worker response counts as from cache, even one the worker fetched from the network |
+| timing phases: queue, DNS, connect, TLS, send, wait, download | `responseReceived` `response.timing` | `requests[]` `timing` | the phase did not happen or does not apply: DNS / connect / TLS on a reused connection; DNS / connect / TLS / send / wait on a cache hit or any service-worker response (which keeps at most queue and download); or CDP sent -1 |
 | protocol | `responseReceived` `response.protocol` | `requests[]` `protocol`, `networkAudit.origins[].protocols` | no response |
 | connection reused, connection id | `responseReceived` `response.connectionReused`, `connectionId` | `networkAudit.origins[].connections`, `setupMs` | no response |
 | HTTP status | `responseReceived` `response.status` | `networkAudit` (only answered requests are audited) | no response |
