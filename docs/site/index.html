@@ -120,7 +120,7 @@ footer{color:var(--mute);font-size:14px}footer a{color:inherit}
 
 <section class="band alt" id="network"><div class="wrap">
 <h2>Network data recorded for every request</h2>
-<p>What lightbringer's recorder keeps from the CDP <code>Network</code> events of the page and its out-of-process iframes. A redirect chain is one request, its last hop. A value CDP did not report stays absent; none is filled with 0. Request bodies, cookies and request headers are not recorded.</p>
+<p>What lightbringer's recorder keeps from the CDP <code>Network</code> events of the page and its out-of-process iframes. A redirect chain is one request, its last hop. A value CDP did not report stays absent rather than 0, except <code>durationMs</code> and <code>kb</code>: both read 0 on an unfinished request (marked <code>unfinished</code>), and <code>kb</code> reads 0 on a failed one (marked <code>failed</code>). Request bodies, cookies and request headers are not recorded.</p>
 <div class="scroll"><table class="stack"><thead><tr><th>Data</th><th>CDP source</th><th>In the report</th><th>Absent when</th></tr></thead><tbody id="net"></tbody></table></div>
 </div></section>
 
@@ -146,7 +146,7 @@ rows('pkg',[
 ]);
 
 rows('cb',[
-['Crawling','Queues `<a>`, `<area>`, `<iframe>`, canonical links, meta refresh and `history.pushState` navigations. Sitemap seeding; `--shard i/N` splits a crawl','`--url`, `--max-pages`, `--sitemap`, `--exclude`'],
+['Crawling','Queues `<a>`, `<area>`, `<iframe>`, canonical links, meta refresh and `history.pushState` navigations. Sitemap seeding; `--shard i/N` splits a crawl','`--url`, `--max-pages`, `--seed-from-sitemap`, `--exclude`'],
 ['Actions','Picks targets by ARIA role and visible text, then clicks, types and scrolls at weighted random. Can favour targets that reached new code (V8 coverage)','`--max-actions`, `--seed`'],
 ['Network faults','HTTP errors, aborts, delays and hangs per URL pattern. A decision table ("fail the first call, pass the retry") can replace the probability','`faults.status`, `faults.abort`, `faults.delay`, `schedule`'],
 ['Page faults','CPU throttling, storage wipes (localStorage, sessionStorage, cookies, IndexedDB), Service Worker cache eviction and value tampering at set stages of each visit','`lifecycleFaults`'],
@@ -155,7 +155,7 @@ rows('cb',[
 ['Checks','Console errors, failed requests, exceptions, unhandled rejections, invariants (state machines, data safety, XSS markers), axe a11y, visual diffs','`invariants.*`, `--axe`, `--visual-baseline`'],
 ['Performance','TTFB, FCP, LCP and TBT budgets. `--perf` measures every step as a lightbringer span and puts it in the report','`--perf`, `--perf-budgets`'],
 ['Reporting','Clustered errors, a repro command (`Repro:`), per-page failure bundles (screenshot, HTML, `repro.sh`), JUnit XML, GitHub Actions annotations','`--junit`, `--github-annotations`'],
-['Replay','HAR and trace record / replay, trace minimisation by delta debugging','`--har-record`, `--trace-record`, `minimize`'],
+['Replay','HAR and trace record / replay, trace minimisation by delta debugging','`--har-record`, `--trace-out`, `minimize`'],
 ]);
 
 rows('cmd',[
@@ -218,11 +218,11 @@ rows('rules',[
 rows('net',[
 ['URL, resource type, start time','`requestWillBeSent` `request.url`, `type`, `timestamp` / `wallTime`','`requests[]` `url`, `type`, `startOffsetMs`','never'],
 ['Initiator','`requestWillBeSent` `initiator`','`requests[]` `initiator`, `byInitiator`','CDP gave none'],
-['End time, transfer size','`loadingFinished` `timestamp`, `encodedDataLength`','`durationMs`, `kb`, `busyMs`, `settledMs`','in flight (`unfinished`) or failed'],
+['End time, transfer size','`loadingFinished` `timestamp`, `encodedDataLength`','`requests[]` `durationMs`, `kb`; span `busyMs`, `settledMs`','`requests[]` fields never: unfinished, `durationMs` and `kb` read 0 with `unfinished`; failed, `durationMs` runs to the failure and `kb` is 0. Span `settledMs` is absent when none of the span\'s requests finished or failed'],
 ['Failure time','`loadingFailed` `timestamp`','`requests[]` `failed`','the request finished'],
 ['MIME type','`responseReceived` `response.mimeType`','`media.uncompressed`, `networkAudit`','no response'],
-['Served from cache','`responseReceived` `fromDiskCache` and others, `requestServedFromCache`','`fromCacheCount`','fetched from the network'],
-['Phase timings [new]','`responseReceived` `response.timing`','`requests[]` `timing`','the phase did not happen (reused connection, cache hit, service-worker response) or CDP sent -1'],
+['Served from cache','`responseReceived` `fromDiskCache` and others, `requestServedFromCache`','`fromCacheCount`','fetched from the network; every service-worker response counts as from cache, whatever its source'],
+['Phase timings [new]','`responseReceived` `response.timing`','`requests[]` `timing`','the phase did not happen or does not apply (DNS, connect and TLS on a reused connection; DNS, connect, TLS, send and wait on a cache hit or any service-worker response) or CDP sent -1'],
 ['Protocol [new]','`responseReceived` `response.protocol`','`requests[]` `protocol`, `networkAudit.origins`','no response'],
 ['Connection reused, connection id [new]','`responseReceived` `connectionReused`, `connectionId`','`networkAudit.origins` `connections`, `setupMs`','no response'],
 ['HTTP status [new]','`responseReceived` `response.status`','`networkAudit` (only answered requests are audited)','no response'],
