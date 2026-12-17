@@ -162,6 +162,29 @@ Per **span** (one `perf.measure(name, action)` region):
   - Each `connectionQueued` and `serverTime` entry carries `span`, the name of
     the span its request started in (absent when it started outside every
     span); the summary prints it as `in <span>`.
+- **network audit** — `report.networkAudit` says how the responses were
+  delivered and what to change; the summary prints the advice under
+  `network advice`. Report-only, like the request detail; absent when no
+  response was recorded.
+  - `origins` — per origin, over the responses it sent this run (cache hits
+    left out): request count, protocols, distinct connections, DNS + TCP + TLS
+    time of the connections it opened (`setupMs`), median server wait and KB.
+  - `advice` — each `{ kind, origin, requestCount, ms, kb, urls }`, most
+    `ms` first. `ms` is the measured time the fix would remove; `kb` the
+    bytes involved. Kinds: `preconnect` (another origin's first connection
+    took 100 ms or more), `cache-policy` (a script, stylesheet, font or image
+    sent with no lifetime, under an hour, `no-cache` or `no-store`; `ms` is
+    the request a repeat visit would make again), `compression` (a text
+    response of 2 KB or more without `Content-Encoding`), `redirect` (the
+    server's redirect hops; `urls` are the first-hop URLs; Chromium's own HSTS
+    upgrade is not a hop), `server-wait` (500 ms or more from sending to the
+    first byte), and, from `networkFindings`, `http2` (`connectionQueued`
+    per origin) and `lcp-priority` (`lcpLowPriority`). Thresholds are
+    `NETWORK_AUDIT_THRESHOLDS`.
+  - The caching and compression headers are read only from a response this
+    run fetched, as `serverTiming` is. Each request also keeps
+    `redirectCount` / `redirectMs` (first hop's start to last hop's start)
+    when the server redirected it.
 - **cpu** — long task count, total blocking time, heaviest long task, LoAF.
   When a span's (or an app span's) long animation frames reported scripts, it also carries
   (both absent otherwise; report-only: no budget, no regress):

@@ -1,4 +1,4 @@
-import type { MediaReport, PerfReport } from "lightbringer/core";
+import type { MediaReport, NetworkAdvice, PerfReport } from "lightbringer/core";
 import { describe, expect, it } from "vitest";
 import { PERF_PAGE_LIST_CAP, toPagePerfSummary } from "./perf-trim.js";
 
@@ -105,6 +105,21 @@ describe("toPagePerfSummary", () => {
       report({ renderBlocking: { stylesheets: ["/a.css", "/b.css"], scripts: ["/x.js", "/y.js", "/z.js"] } }),
     );
     expect(s.renderBlocking).toEqual({ stylesheets: 2, scripts: 3, urls: ["/a.css", "/b.css", "/x.js"] });
+  });
+
+  it("carries the network advice, each with its first urls, and leaves it absent when there is none", () => {
+    const advice = (urls: number): NetworkAdvice => ({
+      kind: "server-wait",
+      origin: "https://api.test",
+      requestCount: urls,
+      ms: 2400,
+      kb: 12,
+      urls: Array.from({ length: urls }, (_, i) => `https://api.test/${i}`),
+    });
+    const withAudit = (a: NetworkAdvice[]) => report({ networkAudit: { origins: [], advice: a } });
+    expect(toPagePerfSummary(withAudit([])).network).not.toHaveProperty("advice");
+    const s = toPagePerfSummary(withAudit([advice(5)]));
+    expect(s.network.advice).toEqual([{ ...advice(5), urls: advice(PERF_PAGE_LIST_CAP).urls }]);
   });
 
   it("does not mutate the report it was given", () => {

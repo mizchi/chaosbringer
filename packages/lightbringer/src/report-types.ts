@@ -12,6 +12,7 @@ import type {
   SpanFrames,
 } from "./analyze/vitals";
 import type { NetworkFindings } from "./analyze/request-findings";
+import type { NetworkAudit } from "./analyze/network-audit";
 
 // ---------------------------------------------------------------------------
 // Report types (the contract layer). The per-domain fragment types
@@ -137,6 +138,13 @@ export interface PerfReport {
    * when none applies. Report-only: no budget, median or regress.
    */
   networkFindings?: NetworkFindings;
+  /**
+   * How the responses were delivered, per origin, and network optimisation
+   * advice (preconnect, HTTP/2, LCP priority, cache lifetime, compression,
+   * redirects, server wait); the advice includes `networkFindings`' LCP and
+   * queueing entries. Absent when no response was recorded. Report-only.
+   */
+  networkAudit?: NetworkAudit;
   /** page CSS/DOM capacity — the "why is style recalc expensive" denominator */
   css?: CssProfile;
   /** JS/CSS coverage across the scenario (PERF_COV=1) — chunk usage / dead code */

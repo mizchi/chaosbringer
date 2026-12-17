@@ -299,6 +299,58 @@ describe("NetworkRecorder: per-request detail", () => {
     expect(q).toMatchObject({ url: "http://cdn.a.test/new.jpg", firstUrl: "http://a.test/old.jpg", initialPriority: "Low", priority: "High" });
   });
 
+  it("counts the hops of a redirect chain and the time before its last hop", () => {
+    const r = new NetworkRecorder();
+    r.handle("C", "Network.requestWillBeSent", sent("9", "http://b.test/a", 0));
+    r.handle("C", "Network.requestWillBeSent", { ...sent("9", "http://b.test/b", 40), redirectResponse: { status: 301 } });
+    r.handle("C", "Network.requestWillBeSent", { ...sent("9", "https://b.test/c", 100), redirectResponse: { status: 302 } });
+    const [q] = r.requests();
+    expect(q).toMatchObject({ url: "https://b.test/c", firstUrl: "http://b.test/a", redirectCount: 2 });
+    expect(q!.redirectMs).toBeCloseTo(100, 3);
+  });
+
+  it("does not count the browser's own upgrade to https (HSTS) as a redirect hop", () => {
+    const r = new NetworkRecorder();
+    r.handle("C", "Network.requestWillBeSent", sent("9", "http://b.test/", 0, "Document"));
+    r.handle("C", "Network.requestWillBeSent", {
+      ...sent("9", "https://b.test/", 1, "Document"),
+      redirectResponse: { status: 307, statusText: "Internal Redirect", headers: { "Non-Authoritative-Reason": "HSTS" } },
+    });
+    expect(r.requests()[0]).not.toHaveProperty("redirectCount");
+    r.handle("C", "Network.requestWillBeSent", { ...sent("9", "https://b.test/en/", 90, "Document"), redirectResponse: { status: 301 } });
+    const [q] = r.requests();
+    expect(q!.redirectCount).toBe(1);
+    expect(q!.redirectMs).toBeCloseTo(89, 3);
+  });
+
+  it("keeps the status, connection and caching / compression headers of a response from this run", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "https://a.test/app.js", 0));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", {
+      status: 200,
+      connectionId: 42,
+      headers: { "Content-Encoding": "GZIP", "cache-control": "No-Cache", ETag: '"x"', Expires: "0" },
+    }));
+    const [q] = r.requests();
+    expect(q).toMatchObject({
+      status: 200,
+      connectionId: 42,
+      contentEncoding: "gzip",
+      cacheControl: "no-cache",
+      cacheExpires: true,
+      cacheValidator: true,
+    });
+  });
+
+  it("keeps a cache hit's status but not the headers of the load it replays", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", sent("1", "https://a.test/x.css", 0, "Stylesheet"));
+    r.handle(PAGE_SCOPE, "Network.responseReceived", received("1", { status: 200, fromDiskCache: true, headers: { "cache-control": "max-age=60" } }));
+    const [q] = r.requests();
+    expect(q!.status).toBe(200);
+    expect(q).not.toHaveProperty("cacheControl");
+  });
+
   it("does not carry a previous record's first hop without a redirectResponse", () => {
     const r = new NetworkRecorder();
     r.handle("C", "Network.requestWillBeSent", withPriority(sent("9", "http://b.test/old", 0), "Low"));

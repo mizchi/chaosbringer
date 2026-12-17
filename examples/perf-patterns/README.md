@@ -155,11 +155,15 @@ and whether the fix makes the finding go away.
 
 Two kinds of gap are expected:
 
-- **Load-timing patterns** (`font-block-foit`, `lcp-lazy-hero`,
-  `no-early-flush`, `redirect-chain`, …) are measured here on localhost,
-  where LCP / FCP / TTFB never get near Web Vitals' real-world bounds. The
-  catalog's own test sees them by comparing slow with fixed. A scan
-  sees them on a real network, or with `--network slow-3g`.
+- **Load-timing patterns** (`font-block-foit`, `late-font-discovery`, …) are
+  measured here on localhost, where LCP / FCP / TTFB never get near Web
+  Vitals' real-world bounds. The catalog's own test sees them by comparing
+  slow with fixed. A scan sees them on a real network, or with
+  `--network slow-3g`. Where the cause shows in a request's own timing
+  rather than in a vital, the network rules see it here too:
+  `redirect-hop` counts `redirect-chain`'s hops, `slow-server-response`
+  reads `no-early-flush`'s server wait, and `lcp-low-priority` reads the
+  priority `lcp-lazy-hero`'s hero was requested at.
 - **A fixed variant still flagged** is a fix that improves the metric
   without getting under the threshold. For example, `inline-svg-icons`
   still has over 1,500 DOM nodes after its fix, and `full-rerender-list`

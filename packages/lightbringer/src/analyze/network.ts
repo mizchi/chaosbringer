@@ -215,6 +215,29 @@ export interface NetReq {
   earlyHints?: true;
   /** parsed `Server-Timing` of the response; set only when non-empty */
   serverTiming?: ServerTimingEntry[];
+  /** CDP Response.status of the last hop */
+  status?: number;
+  /** CDP Response.connectionId */
+  connectionId?: number;
+  /**
+   * Hops the server answered with a redirect before the last one; set only
+   * when there was one. A hop the browser made itself (an HSTS upgrade) is
+   * not counted.
+   */
+  redirectCount?: number;
+  /** from the first hop's start to the last hop's start (ms); set with `redirectCount` */
+  redirectMs?: number;
+  // The caching and compression headers, lowercased, read only from a
+  // response this run fetched (as `serverTiming`): a cache hit replays the
+  // original load's headers.
+  /** `Content-Encoding` */
+  contentEncoding?: string;
+  /** `Cache-Control` */
+  cacheControl?: string;
+  /** an `Expires` header was sent */
+  cacheExpires?: true;
+  /** an `ETag` or `Last-Modified` was sent: the response can be revalidated */
+  cacheValidator?: true;
 }
 
 /** CDP initiator shape (only the fields we read). */
