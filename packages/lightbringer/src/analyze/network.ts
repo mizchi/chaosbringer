@@ -241,6 +241,24 @@ export interface NetReq {
   cacheExpires?: true;
   /** an `ETag` or `Last-Modified` was sent: the response can be revalidated */
   cacheValidator?: true;
+  /**
+   * a Document request of the page's main frame (on the page's own target, for
+   * the frame `Page.getFrameTree` named at capture start); iframe and OOPIF
+   * documents never carry it
+   */
+  mainFrame?: true;
+  /** CDP's loaderId of a main-frame navigation request */
+  loaderId?: string;
+  /** `Page.backForwardCacheNotUsed` for this navigation: why it was not restored from the bfcache */
+  bfcacheNotUsed?: BfcacheReason[];
+}
+
+/** One of `Page.backForwardCacheNotUsed`'s explanations. */
+export interface BfcacheReason {
+  /** e.g. `UnloadHandlerExistsInMainFrame` */
+  reason: string;
+  /** `SupportPending`, `PageSupportNeeded` or `Circumstantial` */
+  type: string;
 }
 
 /** CDP initiator shape (only the fields we read). */

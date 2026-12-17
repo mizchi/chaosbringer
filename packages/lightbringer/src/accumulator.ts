@@ -40,6 +40,12 @@ export interface DocumentVitalsRaw {
   url: string;
   timeOrigin: number;
   vitals: Record<string, BrowserMetric>;
+  /** PerformanceNavigationTiming.type, when the collector read one */
+  navigationType?: string;
+  /** PerformanceNavigationTiming.name, the URL the document was navigated to */
+  navigationUrl?: string;
+  /** ms from timeOrigin; only for a prerendered page that was activated */
+  activationStart?: number;
 }
 
 /** Read-only view buildReport consumes. */
@@ -176,6 +182,9 @@ export class PerfAccumulator implements AccumulatedEntries {
       else this.documents.splice(at, 0, doc);
     }
     if (p.url) doc.url = p.url;
+    if (p.navigationType) doc.navigationType = p.navigationType;
+    if (p.navigationUrl) doc.navigationUrl = p.navigationUrl;
+    if (p.activationStart !== undefined) doc.activationStart = p.activationStart;
     Object.assign(doc.vitals, p.vitals ?? {});
   }
 
