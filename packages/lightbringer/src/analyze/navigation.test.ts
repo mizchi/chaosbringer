@@ -65,9 +65,31 @@ describe("buildNavigations", () => {
     expect(navs.map((n) => [n?.type, n?.redirectCount])).toEqual([["navigate", undefined], ["back_forward", 1]]);
   });
 
-  it("falls back to order when the document's URL changed after load (history.replaceState)", () => {
-    const [nav] = buildNavigations([doc("http://a.test/app#/home", 0)], [docReq("http://a.test/start", 1)]);
+  it("matches by the URL the document was navigated to, which history.replaceState does not change", () => {
+    const [nav] = buildNavigations(
+      [doc("http://a.test/app#/home", 0, { navigationUrl: "http://a.test/start" })],
+      [docReq("http://a.test/start", 1)],
+    );
     expect(nav?.waitMs).toBe(200);
+  });
+
+  it("takes no request whose URL is not the document's: the association cannot be shown", () => {
+    // e.g. a document loaded before capture, and a later main-frame request that left it in place
+    const [nav] = buildNavigations([doc("http://a.test/app", 0)], [docReq("http://a.test/other", 1)]);
+    expect(nav).toEqual({ type: "navigate" });
+  });
+
+  it("skips a failed attempt and a response that leaves the document in place (204)", () => {
+    const failed = docReq("http://a.test/new", 1, { firstUrl: "http://a.test/start", redirectCount: 1, redirectMs: 40, endEpochMs: undefined, failedEpochMs: T0 + 90 });
+    const noContent = docReq("http://a.test/start", 100, { status: 204 });
+    const ok = docReq("http://a.test/start", 200);
+    const [nav] = buildNavigations([doc("http://a.test/start", 0)], [failed, noContent, ok]);
+    expect(nav).toEqual({ type: "navigate", queueMs: 3, dnsMs: 10, connectMs: 10, tlsMs: 20, waitMs: 200 });
+  });
+
+  it("keeps only the navigation types Navigation Timing defines", () => {
+    const [nav] = buildNavigations([doc("http://a.test/", 0, { navigationType: "navigate\n  ! forged line" })], []);
+    expect(nav).toBeUndefined();
   });
 
   it("does not take a request sent after the next document started", () => {

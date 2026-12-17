@@ -118,6 +118,8 @@ export interface DrainPayload {
   layoutShiftSupported?: boolean;
   /** PerformanceNavigationTiming.type of this document */
   navigationType?: string;
+  /** PerformanceNavigationTiming.name: the URL this document was navigated to */
+  navigationUrl?: string;
   /** PerformanceNavigationTiming.activationStart, only when > 0 (a prerendered page that was activated) */
   activationStart?: number;
   /**
@@ -578,14 +580,15 @@ export function browserCollector(opts?: CollectorOptions) {
 
   // Read at drain time: the entry's type and activationStart are set from the
   // start, and a document restored from the bfcache keeps its original entry.
-  const navigationEntry = (): { navigationType?: string; activationStart?: number } => {
+  const navigationEntry = (): { navigationType?: string; navigationUrl?: string; activationStart?: number } => {
     try {
       const n = performance.getEntriesByType("navigation")[0] as
-        | { type?: unknown; activationStart?: unknown }
+        | { type?: unknown; name?: unknown; activationStart?: unknown }
         | undefined;
       if (!n) return {};
       return {
         ...(typeof n.type === "string" ? { navigationType: n.type } : {}),
+        ...(typeof n.name === "string" && n.name ? { navigationUrl: n.name } : {}),
         ...(typeof n.activationStart === "number" && n.activationStart > 0 ? { activationStart: n.activationStart } : {}),
       };
     } catch {

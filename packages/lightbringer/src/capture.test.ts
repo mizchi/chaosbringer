@@ -408,12 +408,14 @@ describe("NetworkRecorder: navigations", () => {
     ]);
   });
 
-  it("never marks an OOPIF target's Document request, nor any without a known main frame", () => {
+  it("never marks an OOPIF target's Document request, nor any while the main frame is unknown", () => {
+    const unknown = new NetworkRecorder();
+    unknown.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    expect(unknown.requests()[0]).not.toHaveProperty("mainFrame");
     const r = new NetworkRecorder();
-    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
     r.setMainFrame("MAIN");
     r.handle("child-session", "Network.requestWillBeSent", navSent("L2", "http://b.test/", 50, "MAIN"));
-    expect(r.requests().every((q) => q.mainFrame === undefined)).toBe(true);
+    expect(r.requests()[0]).not.toHaveProperty("mainFrame");
   });
 
   it("puts a bfcache miss on the main-frame navigation with the same loader, whichever arrives first", () => {
@@ -426,6 +428,17 @@ describe("NetworkRecorder: navigations", () => {
     expect(r.requests().map((q) => q.bfcacheNotUsed)).toEqual([
       [{ reason: "BackForwardCacheDisabledByCommandLine", type: "Circumstantial" }],
       [{ reason: "UnloadHandlerExistsInMainFrame", type: "PageSupportNeeded" }],
+    ]);
+  });
+
+  it("classifies main-frame navigations sent before the main frame was known", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L2", "http://a.test/frame", 10, "CHILD"));
+    r.setMainFrame("MAIN");
+    expect(r.requests().map((q) => [q.url, q.mainFrame, q.loaderId])).toEqual([
+      ["http://a.test/", true, "L1"],
+      ["http://a.test/frame", undefined, undefined],
     ]);
   });
 

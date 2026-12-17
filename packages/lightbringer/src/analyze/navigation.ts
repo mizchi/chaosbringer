@@ -9,6 +9,8 @@ export interface NavigationDocument {
   timeOrigin: number;
   /** PerformanceNavigationTiming.type: navigate, reload, back_forward or prerender */
   navigationType?: string;
+  /** PerformanceNavigationTiming.name: the URL navigated to, which history.replaceState does not change */
+  navigationUrl?: string;
   /** ms from timeOrigin; only when the page was prerendered and then activated */
   activationStart?: number;
 }
@@ -47,37 +49,47 @@ const withoutHash = (url: string) => {
   return i < 0 ? url : url.slice(0, i);
 };
 
+const NAVIGATION_TYPES = new Set(["navigate", "reload", "back_forward", "prerender"]);
+
+/**
+ * Whether a main-frame Document request can have committed a document. A
+ * failed attempt did not, and a 204 / 205 leaves the current document in place.
+ */
+const mayCommit = (r: NetReq) => r.failedEpochMs === undefined && r.status !== 204 && r.status !== 205;
+
 /**
  * One navigation per document (undefined when nothing is known about it).
  * Documents are joined to the main frame's Document requests in order: each
- * takes the first unused request after the previous match whose URL (last or
- * first hop) is the document's, else, when the document's URL moved after load
- * (history.replaceState), the next unused request sent before the following
- * document started. A prerender activation takes none.
+ * takes the first unused request after the previous match that may have
+ * committed a document, was sent before the following document started, and
+ * whose URL (last or first hop) is the one the document was navigated to. With
+ * no such request the breakdown is left out rather than guessed: the request of
+ * a document loaded before capture is not in the list. A prerender activation
+ * takes none.
  */
 export function buildNavigations(
   docs: readonly NavigationDocument[],
   reqs: readonly NetReq[],
 ): Array<NavigationReport | undefined> {
-  const navReqs = reqs.filter((r) => r.mainFrame && r.type === "Document");
+  const navReqs = reqs.filter((r) => r.mainFrame && r.type === "Document" && mayCommit(r));
   let next = 0;
   return docs.map((d, i) => {
     const prerendered = d.activationStart !== undefined;
     let req: NetReq | undefined;
     if (!prerendered) {
       const before = docs[i + 1]?.timeOrigin ?? Infinity;
-      const url = withoutHash(d.url);
-      let at = navReqs.findIndex(
+      const url = withoutHash(d.navigationUrl ?? d.url);
+      const at = navReqs.findIndex(
         (r, j) => j >= next && r.startEpochMs < before && (withoutHash(r.url) === url || (r.firstUrl !== undefined && withoutHash(r.firstUrl) === url)),
       );
-      if (at < 0) at = navReqs.findIndex((r, j) => j >= next && r.startEpochMs < before);
       if (at >= 0) {
         req = navReqs[at];
         next = at + 1;
       }
     }
     const nav: NavigationReport = {
-      ...(d.navigationType ? { type: d.navigationType } : {}),
+      // the page can replace performance.getEntriesByType: only the defined types are printed
+      ...(d.navigationType && NAVIGATION_TYPES.has(d.navigationType) ? { type: d.navigationType } : {}),
       ...(prerendered ? { activationStart: d.activationStart } : {}),
       ...(req ? breakdown(req) : {}),
     };
