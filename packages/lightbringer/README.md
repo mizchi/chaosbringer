@@ -427,7 +427,8 @@ next to the slugs; `--gate` reads only the slugs, so a file written before it
 gates as before. Step fields: `goto`, `click`, `fill`+`text`, `press`, `drag`+`by`,
 `waitFor`, `wait`, and a per-step `settle` (`networkidle` (default) / `load` /
 `raf` / a number of ms). Flags: `--repeat N`, `--out DIR`, `--gpu`, `--cpu N`,
-`--net slow-3g|fast-3g|4g`, `--cov`, `--mem`, `--css`, `--trace`, `--headed`.
+`--net slow-3g|fast-3g|4g`, `--net-loss PERCENT`, `--cache cold|warm|disabled`,
+`--cov`, `--mem`, `--css`, `--trace`, `--headed`.
 
 The CLI bundles Playwright; the browser binary is the only prerequisite
 (`npx playwright install chromium`). For CI integration or app-code spans, use the
@@ -448,8 +449,8 @@ pnpm dlx lightbringer run e2e/ --config playwright.config.ts --repeat 5 --emit-b
 It works by injecting a Node loader that swaps the spec's `@playwright/test` `test`
 for the auto-instrumented one (the same as `lightbringer/auto`), so each
 `page.goto` / `getByRole(...).click()` becomes a span. `--config`, `--repeat`
-(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--cov/--css/--trace/--net`)
-are forwarded; `--emit-budgets` / `--gate` work per spec file. Same caveat as
+(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--cov/--css/--trace/--net/--net-loss/--cache`)
+are forwarded (`--cache warm` is refused: a spec has no URL to load first); `--emit-budgets` / `--gate` work per spec file. Same caveat as
 auto-span: a span is one action's own cost, not "until the next assertion".
 
 ## Install (test fixture)
@@ -529,6 +530,19 @@ A fast dev machine on localhost hides both CPU and network cost.
 - **`PERF_NET=slow-3g|fast-3g|4g`** emulates a slower network
   (`Network.emulateNetworkConditions`), so payload size and waterfall depth have
   realistic cost (relevant when validating code-splitting / lazy loading).
+- **`PERF_NET_LOSS=PERCENT`** drops that percent of packets, (0, 100], on top
+  of `PERF_NET`'s profile or alone (no latency or throughput limit). A lossy
+  profile is applied with `Network.emulateNetworkConditionsByRule`
+  (experimental in the protocol), to every request; without a loss the plain
+  `emulateNetworkConditions` is used, as before.
+- **`PERF_CACHE=cold|disabled`** sets the HTTP cache for the run. `cold`
+  clears the browser's cache when the session starts (`Network.clearBrowserCache`;
+  later loads in the run can fill and use it again). `disabled` makes every
+  request of the page and its out-of-process iframes skip the cache
+  (`Network.setCacheDisabled`). Unset, the cache is left as the context has
+  it: a fresh Playwright context starts empty, so a test's first load is cold.
+  The CLI adds `--cache warm`: the scenario's `url` is loaded once, unmeasured,
+  before the session starts, so the measured steps run from the cache it filled.
 
 ### Median (kill the noise)
 
@@ -893,7 +907,8 @@ const { report } = await session.finish("home");
 logSummary(report);
 ```
 
-`SessionOptions`: `cpuRate`, `netProfile`, `trace` + `tracePath`, `cssStats`,
+`SessionOptions`: `cpuRate`, `netProfile` (with an optional `packetLoss`),
+`cache` (`"cold"` / `"disabled"`), `trace` + `tracePath`, `cssStats`,
 `coverage`, `memGc`, `settleTimeoutMs`, `settle`, `installCollector`,
 `evaluateTimeoutMs`, `oopif` (count out-of-process iframes' network, default
 `true`), `awaitPaint` (below, default `true`), `excludeCurrentDocument` (above,
@@ -981,6 +996,8 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `--gpu` | hardware GL (real GPU / paint numbers) |
 | `--cpu N` | throttle CPU N× |
 | `--net slow-3g\|fast-3g\|4g` | network emulation |
+| `--net-loss PERCENT` | drop that percent of packets, (0, 100] |
+| `--cache cold\|warm\|disabled` | HTTP cache for each run; `warm` loads the scenario's `url` once before measuring (scenario only) |
 | `--mem` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
 | `--headed` | show the browser |
 
@@ -992,6 +1009,8 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `PERF_GPU=1` | hardware GL (otherwise SwiftShader → fake GPU numbers) |
 | `PERF_CPU=N` | throttle the CPU N× |
 | `PERF_NET=slow-3g\|fast-3g\|4g` | network emulation |
+| `PERF_NET_LOSS=PERCENT` | drop that percent of packets, (0, 100] |
+| `PERF_CACHE=cold\|disabled` | clear the HTTP cache at session start, or skip it for every request |
 | `PERF_MEM=1` | force GC at span boundaries (retained-only memory deltas) |
 | `PERF_CSS=1` | per-selector SelectorStats in the trace (implies a trace) |
 | `PERF_COV=1` | record JS + CSS coverage across the scenario |
@@ -1145,8 +1164,8 @@ Things that bite, learned from the accuracy probe:
   non-flattened so it works through Playwright's public `CDPSession`; nested
   iframes through their parent's target) and enables `Network` before each one
   runs, so their requests count under the same span rule, the iframe
-  document's bytes included (they arrive on the iframe's target). `cpuRate` and
-  `netProfile` are applied to them too. Their long tasks, LoAF, render metrics,
+  document's bytes included (they arrive on the iframe's target). `cpuRate`,
+  `netProfile` and a disabled `cache` are applied to them too. Their long tasks, LoAF, render metrics,
   web-vitals, memory, coverage and trace are **not** collected: those are read
   from the page's own target and document only. Workers are not counted in any
   mode (a dedicated worker's requests are on its own target, which was not
