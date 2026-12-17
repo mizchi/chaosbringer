@@ -385,6 +385,113 @@ describe("startNetworkCapture", () => {
   });
 });
 
+describe("NetworkRecorder: navigations", () => {
+  const navSent = (requestId: string, url: string, atMs: number, frameId: string, loaderId = requestId) => ({
+    ...sent(requestId, url, atMs, "Document"),
+    frameId,
+    loaderId,
+  });
+  const notUsed = (loaderId: string, reasons: Array<[string, string]>) => ({
+    loaderId,
+    frameId: "MAIN",
+    notRestoredExplanations: reasons.map(([type, reason]) => ({ type, reason })),
+  });
+
+  it("marks the main frame's Document requests with their loader", () => {
+    const r = new NetworkRecorder();
+    r.setMainFrame("MAIN");
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L2", "http://a.test/frame", 50, "CHILD"));
+    expect(r.requests().map((q) => [q.url, q.mainFrame, q.loaderId])).toEqual([
+      ["http://a.test/", true, "L1"],
+      ["http://a.test/frame", undefined, undefined],
+    ]);
+  });
+
+  it("never marks an OOPIF target's Document request, nor any while the main frame is unknown", () => {
+    const unknown = new NetworkRecorder();
+    unknown.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    expect(unknown.requests()[0]).not.toHaveProperty("mainFrame");
+    const r = new NetworkRecorder();
+    r.setMainFrame("MAIN");
+    r.handle("child-session", "Network.requestWillBeSent", navSent("L2", "http://b.test/", 50, "MAIN"));
+    expect(r.requests()[0]).not.toHaveProperty("mainFrame");
+  });
+
+  it("puts a bfcache miss on the main-frame navigation with the same loader, whichever arrives first", () => {
+    const r = new NetworkRecorder();
+    r.setMainFrame("MAIN");
+    r.handle(PAGE_SCOPE, "Page.backForwardCacheNotUsed", notUsed("L2", [["PageSupportNeeded", "UnloadHandlerExistsInMainFrame"]]));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L2", "http://a.test/", 900, "MAIN"));
+    r.handle(PAGE_SCOPE, "Page.backForwardCacheNotUsed", notUsed("L1", [["Circumstantial", "BackForwardCacheDisabledByCommandLine"]]));
+    expect(r.requests().map((q) => q.bfcacheNotUsed)).toEqual([
+      [{ reason: "BackForwardCacheDisabledByCommandLine", type: "Circumstantial" }],
+      [{ reason: "UnloadHandlerExistsInMainFrame", type: "PageSupportNeeded" }],
+    ]);
+  });
+
+  it("classifies main-frame navigations sent before the main frame was known", () => {
+    const r = new NetworkRecorder();
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L2", "http://a.test/frame", 10, "CHILD"));
+    r.setMainFrame("MAIN");
+    expect(r.requests().map((q) => [q.url, q.mainFrame, q.loaderId])).toEqual([
+      ["http://a.test/", true, "L1"],
+      ["http://a.test/frame", undefined, undefined],
+    ]);
+  });
+
+  it("ignores a bfcache miss of a subframe", () => {
+    const r = new NetworkRecorder();
+    r.setMainFrame("MAIN");
+    r.handle(PAGE_SCOPE, "Network.requestWillBeSent", navSent("L1", "http://a.test/", 0, "MAIN"));
+    r.handle(PAGE_SCOPE, "Page.backForwardCacheNotUsed", { ...notUsed("L1", [["PageSupportNeeded", "X"]]), frameId: "CHILD" });
+    expect(r.requests()[0]).not.toHaveProperty("bfcacheNotUsed");
+  });
+});
+
+describe("startNetworkCapture: navigations", () => {
+  it("enables Page, learns the main frame, listens for bfcache misses and stops with the rest", async () => {
+    const listeners = new Map<string, Set<(p: unknown) => void>>();
+    const emit = (ev: string, p: unknown) => listeners.get(ev)?.forEach((fn) => fn(p));
+    const sentMethods: string[] = [];
+    const client = {
+      on: (ev: string, fn: (p: unknown) => void) => {
+        (listeners.get(ev) ?? listeners.set(ev, new Set()).get(ev)!).add(fn);
+      },
+      off: (ev: string, fn: (p: unknown) => void) => {
+        listeners.get(ev)?.delete(fn);
+      },
+      send: async (method: string) => {
+        sentMethods.push(method);
+        return method === "Page.getFrameTree" ? { frameTree: { frame: { id: "MAIN" } } } : {};
+      },
+    };
+    const cap = await startNetworkCapture(client as unknown as CDPSession, { childTargets: false });
+    expect(sentMethods).toEqual(expect.arrayContaining(["Network.enable", "Page.enable", "Page.getFrameTree"]));
+    emit("Network.requestWillBeSent", { ...sent("L1", "http://a.test/", 0, "Document"), frameId: "MAIN", loaderId: "L1" });
+    emit("Page.backForwardCacheNotUsed", { loaderId: "L1", frameId: "MAIN", notRestoredExplanations: [{ type: "PageSupportNeeded", reason: "UnloadHandler" }] });
+    expect(cap.requests()[0]).toMatchObject({ mainFrame: true, loaderId: "L1", bfcacheNotUsed: [{ reason: "UnloadHandler", type: "PageSupportNeeded" }] });
+    await cap.stop();
+    expect(listeners.get("Page.backForwardCacheNotUsed")?.size ?? 0).toBe(0);
+  });
+
+  it("keeps capturing the network when the Page domain is unavailable", async () => {
+    const client = {
+      on: () => {},
+      off: () => {},
+      send: async (method: string) => {
+        if (method.startsWith("Page.")) throw new Error("Page domain not available");
+        return {};
+      },
+    };
+    const cap = await startNetworkCapture(client as unknown as CDPSession, { childTargets: false });
+    expect(cap.requests()).toEqual([]);
+    await cap.stop();
+  });
+});
+
 /** A CDP client fake that records commands and lets a test emit events. */
 function emittingClient(answer: (method: string, params?: Record<string, unknown>) => unknown = () => ({})) {
   const listeners = new Map<string, Set<(p: unknown) => void>>();

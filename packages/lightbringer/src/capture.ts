@@ -2,6 +2,7 @@ import fs from "node:fs";
 import type { CDPSession } from "playwright";
 import {
   summarizeInitiator,
+  type BfcacheReason,
   type NetReq,
   type CdpInitiator,
 } from "./analyze/network";
@@ -50,6 +51,30 @@ export class NetworkRecorder {
   private readonly documents = new Map<string, NetReq>();
   /** requests answered by `requestServedFromCache` (memory cache); not reported, `fromCache` keeps its meaning */
   private readonly servedFromMemory = new WeakSet<NetReq>();
+  /** the page's main frame (Page.getFrameTree at capture start); unknown, no request is a main-frame navigation */
+  private mainFrameId: string | undefined;
+  /** Page.backForwardCacheNotUsed explanations by loaderId, joined to their navigation in requests() */
+  private readonly bfcacheMisses = new Map<string, BfcacheReason[]>();
+
+  /** page-target Document requests sent before the main frame was known, with their frame and loader */
+  private unclassified: Array<{ r: NetReq; frameId?: string; loaderId?: string }> | undefined = [];
+
+  /**
+   * Name the page's main frame: its Document requests on the page's own target
+   * become navigations, those already sent included (the page can navigate
+   * between Network.enable and the Page.getFrameTree answer).
+   */
+  setMainFrame(frameId: string): void {
+    this.mainFrameId = frameId;
+    for (const u of this.unclassified ?? []) this.markNavigation(u.r, u.frameId, u.loaderId);
+    this.unclassified = undefined;
+  }
+
+  private markNavigation(r: NetReq, frameId: string | undefined, loaderId: string | undefined): void {
+    if (frameId !== this.mainFrameId) return;
+    r.mainFrame = true;
+    if (loaderId) r.loaderId = loaderId;
+  }
 
   /** Feed one CDP event (`Network.*`); others are ignored. */
   handle(scope: string, method: string, params: unknown): void {
@@ -63,6 +88,8 @@ export class NetworkRecorder {
           wallTime: number;
           initiator?: CdpInitiator;
           redirectResponse?: CdpRedirectResponse;
+          frameId?: string;
+          loaderId?: string;
         };
         // A redirect re-sends the same requestId: the chain is one request
         // (its last hop), as it always was. Only its first hop's URL and
@@ -88,8 +115,28 @@ export class NetworkRecorder {
             r.redirectMs = (prev.redirectMs ?? 0) + (p.timestamp - prev.startMono) * 1000;
           }
         }
+        // An OOPIF's own target never sends the main frame's navigation.
+        if (r.type === "Document" && scope === PAGE_SCOPE) {
+          if (this.mainFrameId !== undefined) this.markNavigation(r, p.frameId, p.loaderId);
+          else this.unclassified?.push({ r, frameId: p.frameId, loaderId: p.loaderId });
+        }
         this.reqs.set(key(scope, p.requestId), r);
         if (r.type === "Document") this.documents.set(p.requestId, r);
+        return;
+      }
+      // A back/forward navigation that was not restored from the bfcache. It may
+      // arrive before or after its navigation's request: joined in requests().
+      case "Page.backForwardCacheNotUsed": {
+        const p = params as {
+          loaderId: string;
+          frameId: string;
+          notRestoredExplanations?: Array<{ type: string; reason: string }>;
+        };
+        if (this.mainFrameId === undefined || p.frameId !== this.mainFrameId) return;
+        this.bfcacheMisses.set(
+          p.loaderId,
+          (p.notRestoredExplanations ?? []).map((e) => ({ reason: e.reason, type: e.type })),
+        );
         return;
       }
       case "Network.responseReceived": {
@@ -191,7 +238,14 @@ export class NetworkRecorder {
 
   /** Every request so far, in the order they were first sent. */
   requests(): NetReq[] {
-    return [...this.reqs.values()];
+    const out = [...this.reqs.values()];
+    if (this.bfcacheMisses.size > 0) {
+      for (const r of out) {
+        const miss = r.mainFrame && r.loaderId !== undefined ? this.bfcacheMisses.get(r.loaderId) : undefined;
+        if (miss) r.bfcacheNotUsed = miss;
+      }
+    }
+    return out;
   }
 
   /**
@@ -300,6 +354,19 @@ export async function startNetworkCapture(
   };
   listen(page, PAGE_SCOPE);
   await client.send("Network.enable");
+  // Navigations: the main frame, and bfcache misses. A target without the Page
+  // domain (a worker attached by CDP) still records its requests.
+  const onBfcache = (p: unknown) => recorder.handle(PAGE_SCOPE, "Page.backForwardCacheNotUsed", p);
+  page.on("Page.backForwardCacheNotUsed", onBfcache);
+  offs.push(() => page.off("Page.backForwardCacheNotUsed", onBfcache));
+  try {
+    await client.send("Page.enable");
+    const tree = (await client.send("Page.getFrameTree")) as { frameTree?: { frame?: { id?: string } } };
+    const main = tree.frameTree?.frame?.id;
+    if (main) recorder.setMainFrame(main);
+  } catch {
+    /* no Page domain on this target: no navigations, the network is still recorded */
+  }
 
   let unsubscribe: (() => Promise<void>) | undefined;
   if (opts.childTargets !== false) {

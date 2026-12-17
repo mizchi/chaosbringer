@@ -13,6 +13,7 @@ import type {
 } from "./analyze/vitals";
 import type { NetworkFindings } from "./analyze/request-findings";
 import type { NetworkAudit } from "./analyze/network-audit";
+import type { NavigationReport } from "./analyze/navigation";
 import type { CompositingReport } from "./analyze/compositing";
 
 // ---------------------------------------------------------------------------
@@ -146,6 +147,13 @@ export interface PerfReport {
    * queueing entries. Absent when no response was recorded. Report-only.
    */
   networkAudit?: NetworkAudit;
+  /**
+   * How the page's one document was navigated to and where its time before the
+   * first byte went (redirects, queue, DNS, connect, TLS, server wait), and why
+   * a back/forward navigation missed the bfcache. Only for a run that observed
+   * one document; with more, each `documents` entry has its own. Report-only.
+   */
+  navigation?: NavigationReport;
   /** page CSS/DOM capacity — the "why is style recalc expensive" denominator */
   css?: CssProfile;
   /** JS/CSS coverage across the scenario (PERF_COV=1) — chunk usage / dead code */
@@ -199,6 +207,8 @@ export interface DocumentReport {
   /** the document's performance.timeOrigin (epoch ms) */
   timeOrigin: number;
   vitals: Record<string, VitalSample>;
+  /** how this document was navigated to (see PerfReport.navigation) */
+  navigation?: NavigationReport;
 }
 
 /**

@@ -27,7 +27,10 @@ export type {
   NetworkReport,
   NetReq,
   CdpInitiator,
+  BfcacheReason,
 } from "./network";
+export { buildNavigations } from "./navigation";
+export type { NavigationReport, NavigationDocument } from "./navigation";
 export { parseServerTiming, requestPhases, queuedInterval, isBelowHigh, priorityRank, requestDetail } from "./request-detail";
 export type {
   CdpResourceTiming,
