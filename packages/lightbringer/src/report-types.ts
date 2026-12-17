@@ -181,9 +181,25 @@ export interface PerfReport {
    * one document was observed (the top-level `vitals` are the last one's).
    */
   documents?: DocumentReport[];
+  /**
+   * Per-route web-vitals of the run's soft navigations (same-document route
+   * changes the browser attributed to an interaction), in navigation order.
+   * Absent when the browser reported none. Report-only.
+   */
+  softNavigations?: SoftNavigationReport[];
   /** memory growth across repeated steps (from measureRepeat); leak signal */
   trends?: MemoryTrend[];
   tracePath?: string;
+}
+
+/** One soft navigation and its web-vitals, measured from its start. */
+export interface SoftNavigationReport {
+  /** the URL navigated to */
+  url: string;
+  /** ms from its document's timeOrigin: the interaction that started it */
+  startMs: number;
+  /** FCP, LCP, INP, CLS as web-vitals reports them for a soft navigation (no TTFB) */
+  vitals: Record<string, VitalSample>;
 }
 
 /** One observed document (a navigation) and its final web-vitals. */

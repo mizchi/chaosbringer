@@ -11,6 +11,8 @@
 
 * **Network audit.** The report gets `networkAudit`: per-origin delivery (`origins`: protocols, connections, connection setup time, median server wait) and `advice` (`preconnect`, `http2`, `lcp-priority`, `cache-policy`, `compression`, `redirect`, `server-wait`, each with its origin, requests, measured ms, KB and first urls), from the response's status, connection id, `Cache-Control` / `Expires` / `ETag` / `Last-Modified` / `Content-Encoding` headers and redirect hops the recorder now keeps (`redirectCount` / `redirectMs`; an HSTS upgrade is not a hop), and from `networkFindings`. The summary prints the advice under `network advice`. Absent when no response was recorded, so reports built from records without it are unchanged. Report-only: no budget, median or `regress`.
 
+* **Per-route vitals for soft navigations.** The report gets `softNavigations`, one `{ url, startMs, vitals }` per same-document route change the browser attributed to an interaction (Chromium's `soft-navigation` entries, on by default since 151), with FCP, LCP, INP and CLS measured from its start by web-vitals' `reportSoftNavs`. The collector registers those callbacks in addition to its own, so the page's `vitals` are unchanged, and drains `softNavigations` (the latest 50 per document). The summary prints a line per soft navigation. Absent when the browser reported none. Report-only: no budget, median or `regress`.
+
 ### Bug Fixes
 
 * **The summary's `lcp` line names the LCP element again.** web-vitals 5+ renamed the attribution field `element` to `target`; `vitals.LCP.attribution` now keeps `target` and the line prints it.

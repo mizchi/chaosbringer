@@ -20,6 +20,18 @@ export interface BrowserMetric {
   attribution?: Record<string, unknown>;
 }
 
+/** One soft navigation as the collector drains it. */
+export interface SoftNavigationRaw {
+  /** PerformanceEntry.navigationId of the soft navigation */
+  navigationId: number;
+  /** the URL navigated to */
+  url: string;
+  /** ms from the document's timeOrigin: the interaction that started it */
+  startTime: number;
+  /** FCP, LCP, INP, CLS of this soft navigation, as web-vitals measures them from its start */
+  vitals: Record<string, BrowserMetric>;
+}
+
 export interface LongTaskEntry {
   start: number;
   duration: number;
@@ -116,6 +128,12 @@ export interface DrainPayload {
   layoutShifts?: LayoutShiftEntry[];
   /** PerformanceObserver.supportedEntryTypes includes "layout-shift" */
   layoutShiftSupported?: boolean;
+  /**
+   * web-vitals' metrics of each soft navigation (a same-document route change
+   * the browser attributed to an interaction), latest 50, in the order they
+   * started. Absent when the browser reports no soft navigations.
+   */
+  softNavigations?: SoftNavigationRaw[];
   /**
    * true when performance.now was already replaced by page JS (not native) when
    * the collector was installed — e.g. a clock-skew init script ran first — so
@@ -312,6 +330,42 @@ export function browserCollector(opts?: CollectorOptions) {
     wv.onINP(record, { reportAllChanges: true });
     wv.onTTFB(record);
     wv.onFCP(record);
+  }
+  // Soft navigations: a second set of callbacks, as web-vitals advises, so the
+  // page's own vitals above keep measuring as before (with reportSoftNavs they
+  // would be finalized at the first soft navigation). TTFB is 0 for one.
+  const SOFT_NAV_MAX = 50;
+  const softNavs = new Map<number, { url: string; startTime: number; vitals: Record<string, BrowserMetric> }>();
+  const softNavSupported =
+    (PerformanceObserver as unknown as { supportedEntryTypes?: readonly string[] }).supportedEntryTypes?.includes(
+      "soft-navigation",
+    ) === true;
+  if (wv && softNavSupported) {
+    const recordSoft = (m: BrowserMetric) => {
+      const s = m as BrowserMetric & {
+        navigationType?: unknown;
+        navigationId?: unknown;
+        navigationURL?: unknown;
+        navigationStartTime?: unknown;
+      };
+      if (s.navigationType !== "soft-navigation" || typeof s.navigationId !== "number") return;
+      let nav = softNavs.get(s.navigationId);
+      if (!nav) {
+        nav = {
+          url: typeof s.navigationURL === "string" ? s.navigationURL : "",
+          startTime: typeof s.navigationStartTime === "number" ? s.navigationStartTime : 0,
+          vitals: {},
+        };
+        softNavs.set(s.navigationId, nav);
+        if (softNavs.size > SOFT_NAV_MAX) softNavs.delete(softNavs.keys().next().value!);
+      }
+      nav.vitals[m.name] = m;
+    };
+    const soft = { reportAllChanges: true, reportSoftNavs: true };
+    wv.onLCP(recordSoft, soft);
+    wv.onCLS(recordSoft, soft);
+    wv.onINP(recordSoft, soft);
+    wv.onFCP(recordSoft, { reportSoftNavs: true });
   }
 
   // Handlers are shared between the observer callback and flush(): PerformanceObserver
@@ -540,10 +594,10 @@ export function browserCollector(opts?: CollectorOptions) {
   // Keep only JSON-safe primitive attribution fields: that is all the report
   // keeps (pickAttribution), and it makes the payload safe to JSON.stringify
   // (raw attribution holds PerformanceEntry / DOM references).
-  const plainVitals = (): Record<string, BrowserMetric> => {
+  const plainVitals = (vitals: Record<string, BrowserMetric> = store.vitals): Record<string, BrowserMetric> => {
     const out: Record<string, BrowserMetric> = {};
-    for (const name of Object.keys(store.vitals)) {
-      const m = store.vitals[name];
+    for (const name of Object.keys(vitals)) {
+      const m = vitals[name];
       const attribution: Record<string, unknown> = {};
       const src = m.attribution;
       if (src && typeof src === "object") {
@@ -586,6 +640,16 @@ export function browserCollector(opts?: CollectorOptions) {
       layoutShiftSupported,
       frames: store.frames.splice(0),
       clockPatched,
+      ...(softNavs.size > 0
+        ? {
+            softNavigations: [...softNavs].map(([navigationId, n]) => ({
+              navigationId,
+              url: n.url,
+              startTime: n.startTime,
+              vitals: plainVitals(n.vitals),
+            })),
+          }
+        : {}),
     };
   };
 

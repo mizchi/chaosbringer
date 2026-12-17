@@ -374,6 +374,67 @@ describe("browserCollector INP attribution", () => {
   });
 });
 
+describe("browserCollector soft navigations", () => {
+  type Cb = (m: unknown) => void;
+  /** web-vitals stubs that keep each registration's callback and options */
+  const stubWebVitals = (win: PerfWindow) => {
+    const regs: Array<{ name: string; cb: Cb; opts?: { reportSoftNavs?: boolean } }> = [];
+    const on = (name: string) => (cb: (m: never) => void, opts?: object) => void regs.push({ name, cb: cb as Cb, opts });
+    win.webVitals = { onLCP: on("LCP"), onCLS: on("CLS"), onINP: on("INP"), onTTFB: on("TTFB"), onFCP: on("FCP") };
+    const soft = (name: string) => regs.find((r) => r.name === name && r.opts?.reportSoftNavs)?.cb;
+    const hard = (name: string) => regs.find((r) => r.name === name && !r.opts?.reportSoftNavs)?.cb;
+    return { regs, soft, hard };
+  };
+  const softMetric = (name: string, value: number, navigationId: number, url: string, start: number) => ({
+    name, value, rating: "good", navigationType: "soft-navigation", navigationId, navigationURL: url, navigationStartTime: start, attribution: { target: "main>h1", entry: {} },
+  });
+
+  it("keeps each soft navigation's metrics apart from the page's vitals", () => {
+    const { win } = installObservers(undefined, ["soft-navigation", "largest-contentful-paint"]);
+    const wv = stubWebVitals(win);
+    browserCollector({ frames: false });
+    wv.hard("LCP")!({ name: "LCP", value: 900, rating: "poor" });
+    wv.soft("LCP")!({ name: "LCP", value: 900, rating: "poor", navigationType: "navigate", navigationId: 1 });
+    wv.soft("FCP")!(softMetric("FCP", 47, 7, "http://x.test/a", 488.7));
+    wv.soft("LCP")!(softMetric("LCP", 60, 7, "http://x.test/a", 488.7));
+    wv.soft("LCP")!(softMetric("LCP", 75, 7, "http://x.test/a", 488.7));
+    wv.soft("INP")!(softMetric("INP", 120, 9, "http://x.test/b", 1100.1));
+    const d = win.__perf!.drain!();
+    expect(Object.keys(d.vitals)).toEqual(["LCP"]);
+    expect(d.vitals.LCP!.value).toBe(900);
+    expect(d.softNavigations).toEqual([
+      {
+        navigationId: 7, url: "http://x.test/a", startTime: 488.7,
+        vitals: {
+          FCP: { name: "FCP", value: 47, rating: "good", attribution: { target: "main>h1" } },
+          LCP: { name: "LCP", value: 75, rating: "good", attribution: { target: "main>h1" } },
+        },
+      },
+      { navigationId: 9, url: "http://x.test/b", startTime: 1100.1, vitals: { INP: { name: "INP", value: 120, rating: "good", attribution: { target: "main>h1" } } } },
+    ]);
+    // vitals are last-write-wins per document: a later drain reports them again
+    expect(win.__perf!.drain!().softNavigations).toHaveLength(2);
+  });
+
+  it("registers no soft-navigation callbacks, and drains none, where the browser has no soft navigations", () => {
+    const { win } = installObservers(undefined, ["largest-contentful-paint"]);
+    const wv = stubWebVitals(win);
+    browserCollector({ frames: false });
+    expect(wv.regs.some((r) => r.opts?.reportSoftNavs)).toBe(false);
+    expect(win.__perf!.drain!()).not.toHaveProperty("softNavigations");
+  });
+
+  it("keeps the latest 50 soft navigations", () => {
+    const { win } = installObservers(undefined, ["soft-navigation"]);
+    const wv = stubWebVitals(win);
+    browserCollector({ frames: false });
+    for (let i = 1; i <= 52; i++) wv.soft("FCP")!(softMetric("FCP", 10, i, `http://x.test/${i}`, i * 100));
+    const navs = win.__perf!.drain!().softNavigations!;
+    expect(navs).toHaveLength(50);
+    expect(navs[0]!.navigationId).toBe(3);
+  });
+});
+
 describe("browserCollector detach / attach", () => {
   it("a detached store keeps its records for the next drain instead of emitting them", () => {
     const sent: Payload[] = [];

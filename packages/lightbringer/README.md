@@ -332,6 +332,22 @@ Use it, not `memory.documentsDelta`, to tell a navigating step: under
 `PERF_MEM=1` the forced GC at span end collects the document left behind before
 the reading, so `documentsDelta` reads 0 on a navigation.
 
+**Soft navigations (single-page apps).** A same-document route change the
+browser attributes to an interaction (a click that pushes a history entry and
+repaints the page's content) is a soft navigation: Chromium reports
+`soft-navigation` entries by default since 151, no launch flag. The collector
+registers web-vitals' callbacks a second time with `reportSoftNavs: true`, as
+web-vitals advises, so the page's own `vitals` keep measuring as before, and
+`report.softNavigations[]` lists each one in navigation order:
+`{ url, startMs, vitals }`. `startMs` is the interaction that started it, ms from
+its document's `timeOrigin`; `vitals` are FCP, LCP, INP and CLS measured from
+that start, as web-vitals reports them for a soft navigation (no TTFB; an
+element that stays across the route change is not repainted, so it does not
+count toward FCP / LCP; INP covers only the interactions after it). The latest
+50 per document are kept. Absent when the browser reported none, and in browsers
+without `soft-navigation` entries. The summary prints a line per soft navigation
+under `soft navigations`. Report-only: no budget, median or `regress`.
+
 > **Behaviour change:** `finish()` used to leave the binding, the collector and
 > its init script on the page, so the page kept moving its records into a
 > binding nobody read, and every session added one more collector script.
