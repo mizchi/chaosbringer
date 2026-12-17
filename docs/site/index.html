@@ -1,12 +1,14 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>chaosbringer の地図</title>
-<meta name="claude:search" content="chaosbringer と lightbringer が何をするかをまとめた参照ページ。ブラウザを操作して壊す側と、CDP で測る側の流れ図と、パッケージ、サブコマンド、計測項目、scan の判定、リクエスト単位で取れるネットワークデータの表が並ぶ。ツールの全体像を一覧するチートシート、構成図。">
+<title>chaosbringer map</title>
+<meta name="description" content="A reference to what chaosbringer and lightbringer do: tables of the packages, features, subcommands, metrics, scan findings and the network data recorded per request, with screenshots of real output.">
+<link rel="alternate" hreflang="en" href="./">
+<link rel="alternate" hreflang="ja" href="ja/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--card:light-dark(#fff,#1d1f22);--ink:light-dark(#111,#ececec);--mute:light-dark(#555a60,#a3a8ae);--line:light-dark(#c9ccd1,#33363b);--acc:#ff4f00;--acc2:light-dark(#1f2a37,#c9d3de)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -43,6 +45,11 @@ td:first-child{font-weight:500}
 .scale div.hot{border-color:var(--acc);color:var(--ink);font-weight:500}
 @media(max-width:760px){.flow,.scale{grid-template-columns:minmax(0,1fr)}.step{border-inline-end:0;border-bottom:1px solid var(--line)}.step:not(:last-child)::after{display:none}}
 .alt{background:var(--card)}
+nav.scroll a.lang{margin-inline-start:auto;border:1px solid var(--line)}
+.shots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:20px;align-items:start}
+.shots figure{margin:0}.shots img{display:block;width:100%;height:auto;border-radius:10px;box-shadow:0 6px 24px #0002}
+.shots figcaption{color:var(--mute);font-size:15px;margin-top:10px;max-width:60ch}
+@media(max-width:900px){.shots{grid-template-columns:minmax(0,1fr)}}
 .alt table{background:var(--bg)}
 footer{color:var(--mute);font-size:14px}footer a{color:inherit}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
@@ -52,170 +59,179 @@ footer{color:var(--mute);font-size:14px}footer a{color:inherit}
 <body>
 <header class="band">
 <div class="wrap">
-<h1>chaosbringer はブラウザを動かして壊し、lightbringer がそれを測る</h1>
-<p class="lead">chaosbringer の monorepo にある道具の地図です。chaosbringer はページを巡回して操作し、通信や実行環境に障害を入れて、壊れた箇所を報告します。lightbringer は各ステップのコスト（通信、CPU、描画、操作の応答、メモリ）を CDP とページ内の計測で測ります。<code>scan</code> はこの 2 つを組み合わせ、未知のサイトのバグと遅い箇所を 1 コマンドで洗い出します。</p>
-<div class="flow" aria-label="処理の流れ">
-<div class="step"><span class="who">chaosbringer</span><b>巡回して操作する</b><ul><li>リンクと SPA の遷移を集める</li><li>重み付きの乱択でクリックや入力</li><li>seed で同じ順序を再現</li></ul></div>
-<div class="step"><span class="who">chaosbringer / *-faults</span><b>障害を入れる</b><ul><li>通信: 500、切断、遅延、無応答</li><li>ページ: ストレージ消去、CPU 低速化</li><li>JS: fetch の reject、時計のずれ</li></ul></div>
-<div class="step"><span class="who">lightbringer</span><b>ステップごとに測る</b><ul><li>CDP: Network、Performance、Profiler</li><li>ページ内: web-vitals、LoAF、Event Timing</li><li>1 ステップ = 1 span</li></ul></div>
-<div class="step"><span class="who">chaosbringer</span><b>判定して報告する</b><ul><li>エラー、invariant 違反、a11y</li><li>予算超過、回帰、scan の finding</li><li>再現コマンドと失敗時の成果物</li></ul></div>
+<h1>chaosbringer drives the browser and breaks things; lightbringer measures what it costs</h1>
+<p class="lead">A map of the tools in the chaosbringer monorepo. chaosbringer crawls pages, acts on them, injects faults into the network and the runtime, and reports what broke. lightbringer measures each step's cost (network, CPU, rendering, interaction latency, memory) through CDP and in-page measurement. <code>scan</code> combines the two to sweep an unknown site for bugs and slow spots in one command.</p>
+<div class="flow" aria-label="How a run flows">
+<div class="step"><span class="who">chaosbringer</span><b>Crawl and act</b><ul><li>Collects links and SPA navigations</li><li>Weighted random clicks and inputs</li><li>A seed replays the same order</li></ul></div>
+<div class="step"><span class="who">chaosbringer / *-faults</span><b>Inject faults</b><ul><li>Network: 500, abort, delay, hang</li><li>Page: storage wipe, CPU throttling</li><li>JS: rejected fetch, clock skew</li></ul></div>
+<div class="step"><span class="who">lightbringer</span><b>Measure every step</b><ul><li>CDP: Network, Performance, Profiler</li><li>In page: web-vitals, LoAF, Event Timing</li><li>One step = one span</li></ul></div>
+<div class="step"><span class="who">chaosbringer</span><b>Judge and report</b><ul><li>Errors, invariant violations, a11y</li><li>Budget breaches, regressions, scan findings</li><li>Repro command and failure bundles</li></ul></div>
 </div>
-<div class="scale" aria-hidden="true"><div>ブラウザ操作</div><div>壊す</div><div class="hot">測る</div><div>判定</div></div>
+<div class="scale" aria-hidden="true"><div>Drive</div><div>Break</div><div class="hot">Measure</div><div>Judge</div></div>
 </div>
 </header>
 
-<nav class="scroll" aria-label="節">
-<a href="#packages">パッケージ</a><a href="#chaos">chaosbringer の機能</a><a href="#commands">サブコマンド</a><a href="#light">lightbringer の計測</a><a href="#scan">scan</a><a href="#network">ネットワークデータ</a>
+<nav class="scroll" aria-label="Sections">
+<a href="#shots">Real output</a><a href="#packages">Packages</a><a href="#chaos">chaosbringer features</a><a href="#commands">Subcommands</a><a href="#light">lightbringer metrics</a><a href="#scan">scan</a><a href="#network">Network data</a><a class="lang" href="ja/" hreflang="ja" lang="ja">日本語</a>
 </nav>
 
+<section class="band alt" id="shots"><div class="wrap">
+<h2>Output from a demo shop built to be slow and fragile</h2>
+<p>The demo is a three-page shop with an uncompressed 147 KB script, no cache headers, a 301 redirect, an API that waits 900 ms, a click handler that blocks for 300 ms, and a page that throws an unhandled rejection when the API fails. scan found every planted problem. The lightbringer scenario, which injects no faults and does not visit the redirect, found the slow click, the server wait, the missing cache headers and the uncompressed script.</p>
+<div class="shots">
+<figure><img src="img/scan.png" width="1052" height="784" alt="Terminal output of chaosbringer scan: a clean crawl, then crawls with the API failing with 500, abort and hang, followed by 15 findings ranked by severity, including a retry storm, unhandled rejections when the API fails, uncompressed responses and a redirect"><figcaption><code>chaosbringer scan</code>: one clean crawl, then one crawl per API fault (500, abort, hang), with the findings ranked by severity. Timing findings such as dropped frames vary with the machine.</figcaption></figure>
+<figure><img src="img/lightbringer.png" width="1052" height="998" alt="Terminal output of lightbringer run: network, CPU, interaction, frames, rendering and memory for each of three steps (initial-load, add-to-cart, open-products); add-to-cart names a 300 ms event listener in /app.js as the culprit; network advice for server wait, cache policy and compression at the end"><figcaption><code>lightbringer run scenario.json</code>: the cost of each step. It names the slow click's culprit (a 300 ms event listener in <code>/app.js</code>) and advises on server wait, caching and compression.</figcaption></figure>
+</div>
+</div></section>
+
 <section class="band" id="packages"><div class="wrap">
-<h2>パッケージは「壊す層」ごとに分かれている</h2>
-<p>ブラウザから届く障害は chaosbringer が、サーバ内部や実行基盤の障害は兄弟パッケージが担当します。chaosbringer の <code>faults.status(500)</code> はブラウザ側で横取りするので、サーバには届かず、サーバのトレースにも残りません。</p>
-<div class="scroll"><table class="stack"><thead><tr><th>パッケージ</th><th>役割</th><th>触る場所</th></tr></thead><tbody id="pkg"></tbody></table></div>
+<h2>The packages split by the layer they break</h2>
+<p>chaosbringer handles the faults a browser can reach; sibling packages handle the ones inside the server or the platform. chaosbringer's <code>faults.status(500)</code> intercepts the request in the browser, so the server never sees it and its traces show nothing.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Package</th><th>Role</th><th>Where it acts</th></tr></thead><tbody id="pkg"></tbody></table></div>
 </div></section>
 
 <section class="band alt" id="chaos"><div class="wrap">
-<h2>chaosbringer は巡回、障害、検査、報告を 1 回の crawl で行う</h2>
-<div class="scroll"><table class="stack"><thead><tr><th>区分</th><th>何をするか</th><th>主な指定</th></tr></thead><tbody id="cb"></tbody></table></div>
+<h2>One chaosbringer crawl crawls, injects, checks and reports</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Area</th><th>What it does</th><th>Main options</th></tr></thead><tbody id="cb"></tbody></table></div>
 </div></section>
 
 <section class="band" id="commands"><div class="wrap">
-<h2>サブコマンドは crawl の前後を受け持つ</h2>
-<p>引数なしの <code>chaosbringer --url …</code> が crawl 本体です。サブコマンドは、crawl を繰り返す、分ける、比べる、縮める、レポートを読むための道具です。</p>
-<div class="scroll"><table class="stack"><thead><tr><th>コマンド</th><th>何をするか</th></tr></thead><tbody id="cmd"></tbody></table></div>
+<h2>Subcommands work before and after a crawl</h2>
+<p><code>chaosbringer --url …</code> with no subcommand is the crawl itself. The subcommands repeat, split, compare and shrink crawls, and read their reports.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody id="cmd"></tbody></table></div>
 </div></section>
 
 <section class="band alt" id="light"><div class="wrap">
-<h2>lightbringer は各ステップのコストを 7 つの面から測る</h2>
-<p>Playwright のシナリオを span（初回ロードと、操作から次の操作まで）に区切り、span ごとに測ります。Lighthouse が初回ロードだけを見るのに対し、シナリオ全体をステップ単位で見ます。chaosbringer の <code>--perf</code> は、ページのロードと各操作をこの span として測ります。</p>
-<div class="scroll"><table class="stack"><thead><tr><th>面</th><th>測るもの</th><th>出どころ</th><th>レポート上の場所</th></tr></thead><tbody id="lb"></tbody></table></div>
-<h3>測った後の道具</h3>
-<div class="scroll"><table class="stack"><thead><tr><th>道具</th><th>何をするか</th></tr></thead><tbody id="lbtools"></tbody></table></div>
-<p class="lead" style="margin-top:12px"><span class="tag">未リリース</span> は CHANGELOG の Unreleased にあり、npm にはまだ出ていない機能です。</p>
+<h2>lightbringer measures each step's cost from many sides</h2>
+<p>It cuts a Playwright scenario into spans (the initial load, then each action until the next) and measures every span. Lighthouse looks at the initial load only; lightbringer covers the whole scenario step by step. chaosbringer's <code>--perf</code> measures each page load and each action as such a span.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Area</th><th>What it measures</th><th>Source</th><th>In the report</th></tr></thead><tbody id="lb"></tbody></table></div>
+<h3>After measuring</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Tool</th><th>What it does</th></tr></thead><tbody id="lbtools"></tbody></table></div>
+<p class="lead" style="margin-top:12px">Rows marked <span class="tag">unreleased</span> are in the CHANGELOG's Unreleased section and not yet on npm.</p>
 </div></section>
 
 <section class="band" id="scan"><div class="wrap">
-<h2>scan は 3 回の crawl と 1 回の判定でできている</h2>
-<p>同じ seed で同じページを、障害なしと障害ありで巡回し、差を見ます。障害なしでは出ず障害ありでだけ壊れるものは、失敗時の処理が欠けている箇所です。結果は <code>scan-report.md</code> と <code>scan-report.json</code> に出ます。</p>
-<div class="scroll"><table class="stack"><thead><tr><th>段階</th><th>何をするか</th><th>ここから出る finding</th></tr></thead><tbody id="sc"></tbody></table></div>
-<h3>finding の種類</h3>
-<div class="scroll"><table class="stack"><thead><tr><th>カテゴリ</th><th>代表的なルール</th></tr></thead><tbody id="rules"></tbody></table></div>
+<h2>scan is crawls with and without faults, then one judgement</h2>
+<p>It crawls the same pages with the same seed without faults and with them, and compares. What breaks only under a fault is a missing failure path. The results go to <code>scan-report.md</code> and <code>scan-report.json</code>.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Stage</th><th>What it does</th><th>Findings from here</th></tr></thead><tbody id="sc"></tbody></table></div>
+<h3>Kinds of finding</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Category</th><th>Typical rules</th></tr></thead><tbody id="rules"></tbody></table></div>
 </div></section>
 
 <section class="band alt" id="network"><div class="wrap">
-<h2>リクエスト 1 件ごとに取れるネットワークのデータ</h2>
-<p>lightbringer の recorder が、ページと別プロセスの iframe の CDP <code>Network</code> イベントから拾う値です。リダイレクトの連鎖は最後の 1 件として数えます。CDP が返さなかった値は 0 で埋めずに欠けたままにします。リクエストボディ、cookie、リクエストヘッダは記録しません。</p>
-<div class="scroll"><table class="stack"><thead><tr><th>データ</th><th>CDP の出どころ</th><th>レポート上の場所</th><th>欠けるとき</th></tr></thead><tbody id="net"></tbody></table></div>
+<h2>Network data recorded for every request</h2>
+<p>What lightbringer's recorder keeps from the CDP <code>Network</code> events of the page and its out-of-process iframes. A redirect chain is one request, its last hop. A value CDP did not report stays absent; none is filled with 0. Request bodies, cookies and request headers are not recorded.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Data</th><th>CDP source</th><th>In the report</th><th>Absent when</th></tr></thead><tbody id="net"></tbody></table></div>
 </div></section>
 
 <footer class="band"><div class="wrap">
-<p>chaosbringer 0.15.0、lightbringer 0.5.1 と、その後の未リリース分のソースと README から作成。2026-12-17 時点。ソースは <a href="https://github.com/mizchi/chaosbringer">mizchi/chaosbringer</a>。</p>
+<p>Built from the source and READMEs of chaosbringer 0.15.0, lightbringer 0.5.1 and the unreleased work after them, as of 2026-12-17. Source: <a href="https://github.com/mizchi/chaosbringer">mizchi/chaosbringer</a>.</p>
 </div></footer>
 
 <script>
 {
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-const fmt=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[new\]/g,'<span class="tag">未リリース</span>');
+const fmt=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[new\]/g,'<span class="tag">unreleased</span>');
 const rows=(id,data)=>{document.getElementById(id).innerHTML=data.map(r=>'<tr>'+r.map(c=>'<td>'+fmt(c)+'</td>').join('')+'</tr>').join('')};
 
 rows('pkg',[
-['`chaosbringer`','巡回、操作、ブラウザから届く障害、invariant、報告。CLI と Playwright Test の fixture','ブラウザと、ブラウザからサーバへの HTTP'],
-['`lightbringer`','span ごとの性能計測、予算、中央値での回帰判定、trace の drilldown','CDP とページ内の Performance API'],
-['`@mizchi/playwright-faults`','通信、ページのライフサイクル、JS 実行環境への障害の部品（chaosbringer から切り出し）','Playwright の `route()` と `addInitScript`'],
-['`@mizchi/playwright-v8-coverage`','V8 の精密カバレッジ収集と、新しく通ったコードの採点（chaosbringer から切り出し）','CDP `Profiler.takePreciseCoverage`'],
-['`@mizchi/server-faults`','サーバ側で 5xx と遅延を入れる（フレームワーク非依存）','サーバのプロセス内、ハンドラの手前'],
-['`@mizchi/cf-faults`','Cloudflare Workers の KV と Service Binding に障害を入れる','Workers のバインディング'],
-['`@mizchi/kitesurf-faults`','同じ `FaultRule` を `fetch(request)` の送出口に適用する（実験的）','Kitesurf の `EngineHost.egress`'],
-['`@mizchi/roadrunner`','ブラウザを保持して動かすための小さな契約（session、page、capability）と Playwright / CDP のアダプタ','ブラウザの操作層'],
+['`chaosbringer`','Crawling, actions, faults a browser can reach, invariants, reports. A CLI and a Playwright Test fixture','The browser, and HTTP from the browser to the server'],
+['`lightbringer`','Per-span performance measurement, budgets, median-based regression gate, trace drilldown','CDP and the in-page Performance API'],
+['`@mizchi/playwright-faults`','Fault primitives for the network, the page lifecycle and the JS runtime (extracted from chaosbringer)','Playwright `route()` and `addInitScript`'],
+['`@mizchi/playwright-v8-coverage`','V8 precise coverage and novelty scoring of newly reached code (extracted from chaosbringer)','CDP `Profiler.takePreciseCoverage`'],
+['`@mizchi/server-faults`','Server-side 5xx and latency, framework-agnostic','Inside the server process, before the handler'],
+['`@mizchi/cf-faults`','Faults for Cloudflare Workers KV and Service Bindings','Workers bindings'],
+['`@mizchi/kitesurf-faults`','The same `FaultRule`s on a `fetch(request)` transport (experimental)','Kitesurf `EngineHost.egress`'],
+['`@mizchi/roadrunner`','A small contract for holding and driving a browser (session, page, capabilities) with Playwright and CDP adapters','The browser-driving layer'],
 ]);
 
 rows('cb',[
-['巡回','`<a>`、`<area>`、`<iframe>`、canonical、meta refresh、`history.pushState` の遷移を集めてキューに積む。sitemap からの初期投入、`--shard i/N` での分割','`--url`、`--max-pages`、`--sitemap`、`--exclude`'],
-['操作','ARIA ロールと表示テキストで対象を選び、重み付きの乱択でクリック、入力、スクロール。V8 カバレッジで新しいコードを通した対象を優先することもできる','`--max-actions`、`--seed`'],
-['通信の障害','URL パターンごとに HTTP エラー、切断、遅延、無応答。確率ではなく「1 回目は失敗、2 回目は通す」の決定表も書ける','`faults.status`、`faults.abort`、`faults.delay`、`schedule`'],
-['ページの障害','CPU 低速化、ストレージ消去（localStorage、sessionStorage、cookie、IndexedDB）、Service Worker のキャッシュ削除、値の改ざんを、訪問の決まった段階で入れる','`lifecycleFaults`'],
-['JS 実行環境の障害','fetch の reject、決着しない fetch、`res.json()` の reject、時計のずれをページ内に仕込む','`runtimeFaults`'],
-['モデル駆動の障害','時相論理のモデル（Quint / ITF）から障害の組み合わせを列挙し、計画として再生、失敗を最小化','`model` サブコマンド'],
-['検査','コンソールエラー、失敗したリクエスト、例外、未処理の rejection、invariant（状態機械、データ安全性、XSS の痕跡など）、axe による a11y、画面の差分','`invariants.*`、`--axe`、`--visual-baseline`'],
-['性能','TTFB、FCP、LCP、TBT の予算。`--perf` で各ステップを lightbringer の span として測り、レポートに載せる','`--perf`、`--perf-budgets`'],
-['報告','クラスタにまとめたエラー、再現コマンド（`Repro:`）、失敗ページごとの成果物（スクリーンショット、HTML、`repro.sh`）、JUnit XML、GitHub Actions の注釈','`--junit`、`--github-annotations`'],
-['再現','HAR と trace の記録と再生、trace の delta debugging による最小化','`--har-record`、`--trace-record`、`minimize`'],
+['Crawling','Queues `<a>`, `<area>`, `<iframe>`, canonical links, meta refresh and `history.pushState` navigations. Sitemap seeding; `--shard i/N` splits a crawl','`--url`, `--max-pages`, `--sitemap`, `--exclude`'],
+['Actions','Picks targets by ARIA role and visible text, then clicks, types and scrolls at weighted random. Can favour targets that reached new code (V8 coverage)','`--max-actions`, `--seed`'],
+['Network faults','HTTP errors, aborts, delays and hangs per URL pattern. A decision table ("fail the first call, pass the retry") can replace the probability','`faults.status`, `faults.abort`, `faults.delay`, `schedule`'],
+['Page faults','CPU throttling, storage wipes (localStorage, sessionStorage, cookies, IndexedDB), Service Worker cache eviction and value tampering at set stages of each visit','`lifecycleFaults`'],
+['JS runtime faults','Rejected fetch, a fetch that never settles, a rejecting `res.json()`, clock skew, patched into the page','`runtimeFaults`'],
+['Model-driven faults','Enumerates fault combinations from a temporal-logic model (Quint / ITF), replays them as plans and shrinks a failing one','`model` subcommand'],
+['Checks','Console errors, failed requests, exceptions, unhandled rejections, invariants (state machines, data safety, XSS markers), axe a11y, visual diffs','`invariants.*`, `--axe`, `--visual-baseline`'],
+['Performance','TTFB, FCP, LCP and TBT budgets. `--perf` measures every step as a lightbringer span and puts it in the report','`--perf`, `--perf-budgets`'],
+['Reporting','Clustered errors, a repro command (`Repro:`), per-page failure bundles (screenshot, HTML, `repro.sh`), JUnit XML, GitHub Actions annotations','`--junit`, `--github-annotations`'],
+['Replay','HAR and trace record / replay, trace minimisation by delta debugging','`--har-record`, `--trace-record`, `minimize`'],
 ]);
 
 rows('cmd',[
-['`scan`','未知のサイトを、障害なしと API 障害ありで巡回し、バグと遅い箇所を順位付けした finding にする'],
-['`drive`','目標を文で与え、検査を動かしたままブラウザをその目標に向けて操作する'],
-['`perf`','`--perf` の crawl レポートを読む: 予算の書き出し（`emit-budgets`）、予算判定（`gate`）、回帰判定（`regress`）、trace の内訳（`drilldown`）'],
-['`flake`','同じ crawl を N 回走らせ、一部の回だけで出るエラーを報告する'],
-['`minimize`','記録した trace を、失敗を再現する最少の操作列に縮める'],
-['`shard`','URL を N 個のプロセスに分けて並列に巡回し、レポートを結合する'],
-['`diff`','2 つの crawl レポートを比べ、片方だけにあるエラークラスタと両方にあるものを出す'],
-['`cluster-artifacts`','ページごとの失敗成果物から、エラークラスタごとの成果物を作る'],
-['`parity`','2 つのベース URL で同じパスを GET し、ステータスとリダイレクトの食い違いを出す'],
-['`journey`','HTTP リクエストの列を 2 つのベース URL で再生し、各ステップを比べる'],
-['`model`','モデル駆動の障害: trace の計画化、較正、実行、縮小'],
-['`recipes`','操作手順（recipe）の保管庫を管理する: 一覧、収穫、検証、昇格、修復'],
-['`load`','検証済みの recipe を N 並列で一定時間再生する（負荷をかけながら壊す）'],
+['`scan`','Crawls an unknown site with and without API faults and turns what it saw into ranked findings for bugs and slow spots'],
+['`drive`','Operates the browser towards a goal given in words, with the checks running'],
+['`perf`','Reads `--perf` crawl reports: write budgets (`emit-budgets`), gate on them (`gate`), regress against a baseline (`regress`), break down a trace (`drilldown`)'],
+['`flake`','Runs the same crawl N times and reports the errors that fire on only some runs'],
+['`minimize`','Shrinks a recorded trace to the fewest actions that still reproduce a failure'],
+['`shard`','Runs N crawlers in parallel on their share of the URLs and merges their reports'],
+['`diff`','Compares two crawl reports: clusters only on one side and on both'],
+['`cluster-artifacts`','Writes one failure bundle per error cluster from the per-page bundles'],
+['`parity`','GETs the same paths on two base URLs and reports status and redirect mismatches'],
+['`journey`','Replays a sequence of HTTP requests on two base URLs and compares each step'],
+['`model`','Model-driven faults: compile traces into plans, calibrate, run, shrink'],
+['`recipes`','Manages the recipe store: list, harvest, verify, promote, repair'],
+['`load`','Replays verified recipes with N concurrent workers for a duration (breaking things under load)'],
 ]);
 
 rows('lb',[
-['Web Vitals','LCP（TTFB、読み込み待ち、読み込み、描画待ちに分解）、INP、CLS、TTFB、FCP と attribution。描画を止める `<head>` の CSS とスクリプト','ページ内 web-vitals（attribution 版）、DOM','`vitals`、`renderBlocking`、`documents[]`'],
-['通信','リクエスト数、転送量、`busyMs`（通信していた時間の和集合）、`waves`（直列の段数）、`settledMs`、キャッシュ命中、呼び出し元、サードパーティの内訳','CDP `Network.*`','`spans[].network`、`network`'],
-['リクエストの明細 [new]','フェーズ別時間（queue、DNS、connect、TLS、send、wait、download）、protocol、優先度、103 Early Hints、`Server-Timing`','CDP `responseReceived` ほか','`requests[]`、`networkFindings`'],
-['ネットワーク監査 [new]','origin 別の配信状況と提案: preconnect、HTTP/2、LCP の優先度、キャッシュ寿命、圧縮、リダイレクト、サーバ待ち','CDP の応答ヘッダと上の明細','`networkAudit`'],
-['CPU','long task の数、TBT、最長タスク、LoAF。LoAF の原因スクリプト [new]','ページ内 PerformanceObserver','`spans[].cpu`'],
-['操作の応答','span 内で最も遅い操作を入力遅延、処理、描画に分解','ページ内 Event Timing','`spans[].interaction`'],
-['フレームとずれ','実効 fps、落ちたフレーム、最長の引っかかり。span ごとのレイアウトのずれ [new]','ページ内 rAF、Layout Instability API','`spans[].frames`、`layoutShift`'],
-['描画','style 再計算、layout の回数と時間、JS 実行時間。`PERF_TRACE=1` で paint と GPU 時間','CDP `Performance.getMetrics`、trace','`spans[].render`、`css`'],
-['メモリ','JS ヒープと増分、ArrayBuffer 数、DOM ノード数、リスナー数。繰り返しでの単調増加（リークの兆候）','CDP `Performance.getMetrics`（`PERF_MEM=1` で GC 後）','`spans[].memory`、`trends`'],
-['画像と圧縮','表示サイズより大きすぎる画像、ほぼ無圧縮のテキスト','ページ内 Resource Timing と DOM','`media`'],
-['カバレッジ','JS と CSS のうち実行された割合をチャンクごとに。どのシナリオも通らないコード','CDP `Profiler` / `CSS` のカバレッジ（`PERF_COV=1`）','`coverage`'],
+['Web Vitals','LCP (split into TTFB, load delay, load and render delay), INP, CLS, TTFB, FCP with attribution. Render-blocking CSS and scripts in `<head>`','In-page web-vitals (attribution build), DOM','`vitals`, `renderBlocking`, `documents[]`'],
+['Network','Request count, transfer size, `busyMs` (union of time spent on the network), `waves` (depth of serial requests), `settledMs`, cache hits, initiators, third-party breakdown','CDP `Network.*`','`spans[].network`, `network`'],
+['Request detail [new]','Phase timings (queue, DNS, connect, TLS, send, wait, download), protocol, priority, 103 Early Hints, `Server-Timing`','CDP `responseReceived` and more','`requests[]`, `networkFindings`'],
+['Network audit [new]','Per-origin delivery and advice: preconnect, HTTP/2, LCP priority, cache lifetime, compression, redirects, server wait','CDP response headers and the detail above','`networkAudit`'],
+['CPU','Long tasks, TBT, longest task, LoAF. The scripts behind LoAF [new]','In-page PerformanceObserver','`spans[].cpu`'],
+['Interaction','The span\'s slowest interaction split into input delay, processing and presentation. The scripts that ran in it and its script / layout / paint split [new]','In-page Event Timing and LoAF','`spans[].interaction`'],
+['Frames and shifts','Effective fps, dropped frames, longest hitch. Per-span layout shift [new]','In-page rAF, Layout Instability API','`spans[].frames`, `layoutShift`'],
+['Rendering','Style recalc and layout counts and time, JS time. Paint and GPU time with `PERF_TRACE=1`','CDP `Performance.getMetrics`, trace','`spans[].render`, `css`'],
+['Memory','JS heap and its delta, ArrayBuffers, DOM nodes, listeners. A steady climb across repeats (a leak sign)','CDP `Performance.getMetrics` (after GC with `PERF_MEM=1`)','`spans[].memory`, `trends`'],
+['Images and compression','Images far larger than their display size, text sent nearly uncompressed','In-page Resource Timing and DOM','`media`'],
+['Coverage','Executed share of JS and CSS per chunk; code no scenario reaches','CDP `Profiler` / `CSS` coverage (`PERF_COV=1`)','`coverage`'],
 ]);
 
 rows('lbtools',[
-['予算（budgets）','span ごとの上限を書き、超えたら失敗にする'],
-['中央値（median）','同じシナリオを複数回測ってノイズを消す'],
-['回帰判定（regress）','基準の中央値と比べ、閾値と下限を超えた悪化を出す'],
-['drilldown','trace から、遅い span の CPU と GPU の内訳と原因の関数を出す'],
-['CLI','spec なしで JSON のシナリオを走らせ、予算を書き出す'],
-['OTel 変換','ページ内の `performance.measure` を OTel 形式の span（親子は時間の包含から推定）に変換する。送信はしない'],
+['Budgets','Per-span limits that fail the run when exceeded'],
+['Median','Measures the same scenario several times to remove noise'],
+['Regress','Compares with baseline medians and reports regressions past a threshold and floor'],
+['Drilldown','Breaks a slow span down into CPU and GPU time and the functions behind it, from a trace'],
+['CLI','Runs a JSON scenario without a spec and writes budgets'],
+['OTel conversion','Converts in-page `performance.measure` entries into OTel-shaped spans (parents inferred from time containment). Sends nothing'],
 ]);
 
 rows('sc',[
-['1. 障害なしの crawl','`--perf` と JS / CSS カバレッジを有効にして巡回する。ここで見えた fetch / XHR の宛先を API エンドポイントとして記録する','バグ、性能、a11y、セキュリティ'],
-['2. 障害ありの crawl','同じ seed とページで、API エンドポイントへの全リクエストを HTTP 500、通信切断、無応答にして、種類ごとに 1 回ずつ巡回する','耐障害性（失敗時の処理の欠落、タイムアウトなし、再試行の嵐）'],
-['3. 判定','レポートを閾値とルールで finding にまとめ、重大度順に並べる。各 perf の finding には、同じ兆候を出す perf-patterns 目録の項目を添える','全カテゴリ'],
+['1. Clean crawl','Crawls with `--perf` and JS / CSS coverage on. Records the fetch / XHR endpoints it sees as the site\'s API','Bugs, performance, a11y, security'],
+['2. Fault crawls','With the same seed and pages, fails every request to those endpoints with HTTP 500, a network abort, or no response, one crawl per kind','Resilience (missing failure paths, no timeout, retry storms)'],
+['3. Judgement','Turns the reports into findings by thresholds and rules, ranked by severity. Each perf finding names the perf-patterns catalog entries with the same signal','Every category'],
 ]);
 
 rows('rules',[
-['バグ','`page-load-failed`、`http-5xx`、`broken-link`、`js-exception`、`console-error`'],
-['セキュリティ','`open-redirect`、データ安全性の invariant（XSS の痕跡、注入されたマークアップ、prototype 汚染）'],
-['耐障害性','障害ありでだけ壊れるページ、`no-request-timeout`、`fault-request-storm`'],
-['a11y','axe-core の違反（`--axe`）'],
-['性能: Web Vitals','`vital-lcp`、`vital-inp`、`vital-cls`、`vital-fcp`、`vital-ttfb`'],
-['性能: ステップ','`span-blocking`、`span-interaction`、`span-script`、`span-layout`、`span-style`、`slow-action`、`chatty-action`、`dropped-frames`、`never-idle`'],
-['性能: ページと資源','`page-weight`、`third-party-heavy`、`render-blocking`、`oversized-image`、`uncompressed-text`、`request-waterfall`、`duplicate-request`、`repeat-download`、`unused-js`'],
-['性能: メモリ','`heap-growth`、`memory-leak`、`dom-size`、`many-listeners`'],
-['性能: ネットワーク [new]','`missing-preconnect`、`http1-origin`、`lcp-low-priority`、`weak-cache-policy`、`uncompressed-response`、`redirect-hop`、`slow-server-response`'],
+['Bugs','`page-load-failed`, `http-5xx`, `broken-link`, `js-exception`, `console-error`'],
+['Security','`open-redirect`, data-safety invariants (XSS markers, injected markup, prototype pollution)'],
+['Resilience','Pages that break only under a fault, `no-request-timeout`, `fault-request-storm`'],
+['a11y','axe-core violations (`--axe`)'],
+['Perf: Web Vitals','`vital-lcp`, `vital-inp`, `vital-cls`, `vital-fcp`, `vital-ttfb`'],
+['Perf: steps','`span-blocking`, `span-interaction`, `span-script`, `span-layout`, `span-style`, `slow-action`, `chatty-action`, `dropped-frames`, `never-idle`'],
+['Perf: pages and resources','`page-weight`, `third-party-heavy`, `render-blocking`, `oversized-image`, `uncompressed-text`, `request-waterfall`, `duplicate-request`, `repeat-download`, `unused-js`'],
+['Perf: memory','`heap-growth`, `memory-leak`, `dom-size`, `many-listeners`'],
+['Perf: network [new]','`missing-preconnect`, `http1-origin`, `lcp-low-priority`, `weak-cache-policy`, `uncompressed-response`, `redirect-hop`, `slow-server-response`'],
 ]);
 
 rows('net',[
-['URL、種類、開始時刻','`requestWillBeSent` の `request.url`、`type`、`timestamp` / `wallTime`','`requests[]` の `url`、`type`、`startOffsetMs`','なし'],
-['呼び出し元','`requestWillBeSent` の `initiator`','`requests[]` の `initiator`、`byInitiator`','CDP が返さない'],
-['終了時刻、転送量','`loadingFinished` の `timestamp`、`encodedDataLength`','`durationMs`、`kb`、`busyMs`、`settledMs`','通信中（`unfinished`）か失敗'],
-['失敗時刻','`loadingFailed` の `timestamp`','`requests[]` の `failed`','完了した'],
-['MIME type','`responseReceived` の `response.mimeType`','`media.uncompressed`、`networkAudit`','応答なし'],
-['キャッシュから返ったか','`responseReceived` の `fromDiskCache` ほか、`requestServedFromCache`','`fromCacheCount`','通信した'],
-['フェーズ別時間 [new]','`responseReceived` の `response.timing`','`requests[]` の `timing`','そのフェーズが起きていない（接続の再利用、キャッシュ命中、Service Worker の応答）か CDP が -1'],
-['protocol [new]','`responseReceived` の `response.protocol`','`requests[]` の `protocol`、`networkAudit.origins`','応答なし'],
-['接続の再利用、接続 ID [new]','`responseReceived` の `connectionReused`、`connectionId`','`networkAudit.origins` の `connections`、`setupMs`','応答なし'],
-['HTTP ステータス [new]','`responseReceived` の `response.status`','`networkAudit`（応答のあったものだけを監査）','応答なし'],
-['優先度（初期値と最終値） [new]','最初の `requestWillBeSent` の `initialPriority`、`resourceChangedPriority`','`requests[]` の `priority`、`networkFindings.lcpLowPriority`','CDP が返さない'],
-['103 Early Hints [new]','`responseReceivedEarlyHints`','`requests[]` の `earlyHints`','103 が届かない'],
-['`Server-Timing` [new]','`responseReceived` の `response.headers`','`requests[]` の `serverTiming`、`networkFindings.serverTime`','ヘッダなし、またはキャッシュの再生'],
-['キャッシュ系ヘッダ [new]','`Cache-Control`、`Expires`、`ETag` / `Last-Modified`','`networkAudit` の `cache-policy`','ヘッダなし、またはキャッシュの再生'],
-['`Content-Encoding` [new]','`responseReceived` の `response.headers`','`networkAudit` の `compression`','ヘッダなし、またはキャッシュの再生'],
-['最初の URL、リダイレクト段数と時間 [new]','`requestWillBeSent` の `redirectResponse`','`networkAudit` の `redirect`','リダイレクトなし。HSTS の昇格は数えない'],
+['URL, resource type, start time','`requestWillBeSent` `request.url`, `type`, `timestamp` / `wallTime`','`requests[]` `url`, `type`, `startOffsetMs`','never'],
+['Initiator','`requestWillBeSent` `initiator`','`requests[]` `initiator`, `byInitiator`','CDP gave none'],
+['End time, transfer size','`loadingFinished` `timestamp`, `encodedDataLength`','`durationMs`, `kb`, `busyMs`, `settledMs`','in flight (`unfinished`) or failed'],
+['Failure time','`loadingFailed` `timestamp`','`requests[]` `failed`','the request finished'],
+['MIME type','`responseReceived` `response.mimeType`','`media.uncompressed`, `networkAudit`','no response'],
+['Served from cache','`responseReceived` `fromDiskCache` and others, `requestServedFromCache`','`fromCacheCount`','fetched from the network'],
+['Phase timings [new]','`responseReceived` `response.timing`','`requests[]` `timing`','the phase did not happen (reused connection, cache hit, service-worker response) or CDP sent -1'],
+['Protocol [new]','`responseReceived` `response.protocol`','`requests[]` `protocol`, `networkAudit.origins`','no response'],
+['Connection reused, connection id [new]','`responseReceived` `connectionReused`, `connectionId`','`networkAudit.origins` `connections`, `setupMs`','no response'],
+['HTTP status [new]','`responseReceived` `response.status`','`networkAudit` (only answered requests are audited)','no response'],
+['Priority, initial and final [new]','First `requestWillBeSent` `initialPriority`, `resourceChangedPriority`','`requests[]` `priority`, `networkFindings.lcpLowPriority`','CDP gave none'],
+['103 Early Hints [new]','`responseReceivedEarlyHints`','`requests[]` `earlyHints`','no 103 arrived'],
+['`Server-Timing` [new]','`responseReceived` `response.headers`','`requests[]` `serverTiming`, `networkFindings.serverTime`','header not sent, or replayed from cache'],
+['Cache headers [new]','`Cache-Control`, `Expires`, `ETag` / `Last-Modified`','`networkAudit` `cache-policy`','header not sent, or replayed from cache'],
+['`Content-Encoding` [new]','`responseReceived` `response.headers`','`networkAudit` `compression`','header not sent, or replayed from cache'],
+['First-hop URL, redirect hops and time [new]','`requestWillBeSent` `redirectResponse`','`networkAudit` `redirect`','not redirected; an HSTS upgrade is not a hop'],
 ]);
 }
 </script>
