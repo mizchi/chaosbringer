@@ -1,6 +1,7 @@
 // Network analysis: CDP Network.* records → per-span / scenario network breakdown
 // (bytes, busy time, waterfall depth, third-party slice, request initiators).
 // Pure: consumes plain NetReq records produced by the capture layer.
+import { requestDetail, type CdpResourceTiming, type RequestDetail, type ServerTimingEntry } from "./request-detail";
 import { round, type EpochWindow } from "./util";
 
 /**
@@ -124,6 +125,11 @@ export interface SpanNetwork {
    * request of the span was over).
    */
   settledUnfinished?: true;
+  /**
+   * Each entry also carries the request's RequestDetail (timing phases,
+   * protocol, priority, Early Hints, Server-Timing), each key absent without
+   * data.
+   */
   requests: Array<{
     url: string;
     type: string;
@@ -156,7 +162,7 @@ export interface SpanNetwork {
      * `foregroundWaves`): a poll repeating its URL, not a duplicate fetch
      */
     polled?: true;
-  }>;
+  } & RequestDetail>;
 }
 
 export interface NetworkReport {
@@ -196,6 +202,45 @@ export interface NetReq {
   initiator?: Initiator;
   /** served from disk / memory / prefetch / service-worker cache (no network fetch) */
   fromCache?: boolean;
+  /** CDP Response.timing of the last hop, raw; phases are derived at report time (request-detail) */
+  timing?: CdpResourceTiming;
+  /** CDP Response.connectionReused (true only) */
+  connectionReused?: true;
+  /** CDP Response.protocol */
+  protocol?: string;
+  /** `request.initialPriority` of the chain's first `requestWillBeSent` */
+  initialPriority?: string;
+  /** latest priority: the last hop's initialPriority, then `resourceChangedPriority` */
+  priority?: string;
+  /** the chain's first hop URL; set only when it redirected (attribution stays last-hop) */
+  firstUrl?: string;
+  /** a 103 Early Hints response arrived (`responseReceivedEarlyHints`) */
+  earlyHints?: true;
+  /** parsed `Server-Timing` of the response; set only when non-empty */
+  serverTiming?: ServerTimingEntry[];
+  /** CDP Response.status of the last hop */
+  status?: number;
+  /** CDP Response.connectionId */
+  connectionId?: number;
+  /**
+   * Hops the server answered with a redirect before the last one; set only
+   * when there was one. A hop the browser made itself (an HSTS upgrade) is
+   * not counted.
+   */
+  redirectCount?: number;
+  /** from the first hop's start to the last hop's start (ms); set with `redirectCount` */
+  redirectMs?: number;
+  // The caching and compression headers, lowercased, read only from a
+  // response this run fetched (as `serverTiming`): a cache hit replays the
+  // original load's headers.
+  /** `Content-Encoding` */
+  contentEncoding?: string;
+  /** `Cache-Control` */
+  cacheControl?: string;
+  /** an `Expires` header was sent */
+  cacheExpires?: true;
+  /** an `ETag` or `Last-Modified` was sent: the response can be revalidated */
+  cacheValidator?: true;
 }
 
 /** CDP initiator shape (only the fields we read). */
@@ -747,6 +792,7 @@ export function buildSpanNetwork(
       ...(r.endEpochMs == null && r.failedEpochMs == null ? { unfinished: true as const } : {}),
       ...(r.endEpochMs == null && r.failedEpochMs != null ? { failed: true as const } : {}),
       ...(polled ? { polled: true as const } : {}),
+      ...requestDetail(r),
     });
     tpRecords.push({
       url: r.url,

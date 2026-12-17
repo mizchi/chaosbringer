@@ -28,6 +28,8 @@ import type { ErrorCluster } from "../clusters.js";
 import { unreachableTarget, unreachableTargetMessage } from "../unreachable-target.js";
 import { CRAWLER_NAVIGATION_ERROR, stripAnsi } from "../error-text.js";
 import { registrableDomain } from "lightbringer/analyze";
+import type { NetworkAdvice, NetworkAdviceKind } from "lightbringer/core";
+import { PERF_PAGE_LIST_CAP } from "../perf-trim.js";
 import { escapeRegExp } from "../filters.js";
 import { endpointLabel, isOwnApiRequest } from "./endpoints.js";
 import { SERVED_NOTE } from "./blocked-responses.js";
@@ -181,6 +183,21 @@ export const SCAN_THRESHOLDS = {
    */
   stormRatio: 3,
   stormMinExtra: 10,
+  /**
+   * The network advice rules' `poor` bound, on the origin's measured cost:
+   * ms for the time ones, KB for `weak-cache-policy` and
+   * `uncompressed-response`. A rule with no bound here (`lcp-low-priority`)
+   * always has its own severity. Whether advice is raised at all is
+   * lightbringer's call (`NETWORK_AUDIT_THRESHOLDS`).
+   */
+  networkAdvice: {
+    "missing-preconnect": { poor: 1000 },
+    "http1-origin": { poor: 2000 },
+    "weak-cache-policy": { poor: 2000 },
+    "uncompressed-response": { poor: 1000 },
+    "redirect-hop": { poor: 1000 },
+    "slow-server-response": { poor: 3000 },
+  },
 } as const;
 
 /** The faults a scan's chaos crawls inject, one crawl each. */
@@ -380,6 +397,11 @@ export const RULE_PATTERNS: Record<string, readonly string[]> = {
   "render-blocking": ["render-blocking-script", "css-import-chain", "print-stylesheet-blocking"],
   "oversized-image": ["oversized-image", "lcp-lazy-hero"],
   "uncompressed-text": ["uncompressed-bundle"],
+  "uncompressed-response": ["uncompressed-bundle"],
+  "weak-cache-policy": ["no-cache-headers", "revalidate-every-load"],
+  "redirect-hop": ["redirect-chain"],
+  "lcp-low-priority": ["lcp-lazy-hero", "late-discovered-lcp"],
+  "slow-server-response": ["no-early-flush"],
   "never-idle": ["polling-spam", "idle-raf-loop", "retry-storm"],
   "unused-js": ["eager-heavy-bundle", "unbundled-modules", "unused-preload"],
   "no-request-timeout": ["hang-no-timeout"],
@@ -1143,6 +1165,8 @@ function perfFindings(report: CrawlReport): ScanFinding[] {
     );
   }
 
+  out.push(...networkAdviceFindings(pages));
+
   // Per step.
   // Actions after which the page's URL was different: route changes the
   // History API made count as moving too, though they create no document.
@@ -1204,6 +1228,126 @@ function perfFindings(report: CrawlReport): ScanFinding[] {
       ...unlistedOf(js.lowUsage.length),
       hint: "Split code the first view does not need behind import() (routes, dialogs, editors) and drop unused dependencies.",
     });
+  }
+  return out;
+}
+
+const ADVICE_POOR: Readonly<Record<string, { poor: number }>> = SCAN_THRESHOLDS.networkAdvice;
+
+/** How each kind of lightbringer network advice reads as a scan finding. */
+const NETWORK_ADVICE_RULES: Record<
+  NetworkAdviceKind,
+  {
+    rule: string;
+    title: string;
+    hint: string;
+    warnSeverity: ScanSeverity;
+    /** the measured cost graded against the rule's `poor` bound */
+    value: (a: NetworkAdvice) => number;
+    /** what the cost is, after "N request(s), " */
+    cost: (a: NetworkAdvice) => string;
+  }
+> = {
+  preconnect: {
+    rule: "missing-preconnect",
+    title: "Other origins whose first connection was slow",
+    hint: "DNS, TCP and TLS to the origin ran only when its first request was due. Add <link rel=\"preconnect\" href=\"<origin>\" crossorigin> for origins the first view needs (dns-prefetch for the rest), or serve the files from the page's own origin.",
+    warnSeverity: "low",
+    value: (a) => a.ms,
+    cost: (a) => `${fmt(a.ms)}ms connection setup`,
+  },
+  "lcp-priority": {
+    rule: "lcp-low-priority",
+    title: "LCP images requested below High priority",
+    hint: "The browser fetched the largest image at Low priority and raised it only after layout found it in the viewport. Add fetchpriority=\"high\" to the <img> (and no loading=\"lazy\"), or preload it with <link rel=\"preload\" as=\"image\" fetchpriority=\"high\">.",
+    warnSeverity: "medium",
+    value: (a) => a.kb,
+    cost: (a) => `${fmt(a.kb)} KB image`,
+  },
+  http2: {
+    rule: "http1-origin",
+    title: "Origins serving many requests over HTTP/1.1",
+    hint: "HTTP/1.1 sends one request per connection at a time and browsers open about six per origin, so the rest queue. Enable HTTP/2 or HTTP/3 on the server or CDN.",
+    warnSeverity: "medium",
+    value: (a) => a.ms,
+    cost: (a) => `${fmt(a.ms)}ms queued`,
+  },
+  "cache-policy": {
+    rule: "weak-cache-policy",
+    title: "Static files without a long cache lifetime",
+    hint: "Scripts, stylesheets, fonts and images sent with no Cache-Control lifetime, a short one, no-cache or no-store are fetched or revalidated on every visit. Put a content hash in the file name and send Cache-Control: public, max-age=31536000, immutable.",
+    warnSeverity: "low",
+    value: (a) => a.kb,
+    cost: (a) => `${fmt(a.kb)} KB fetched again on a repeat visit`,
+  },
+  compression: {
+    rule: "uncompressed-response",
+    title: "Text responses sent without Content-Encoding",
+    hint: "HTML, JS, CSS, JSON and SVG compress to a fraction of their size. Enable brotli or gzip for text types on the server or CDN (static files can be compressed at build time).",
+    warnSeverity: "medium",
+    value: (a) => a.kb,
+    cost: (a) => `${fmt(a.kb)} KB uncompressed`,
+  },
+  redirect: {
+    rule: "redirect-hop",
+    title: "Requests that went through redirects",
+    hint: "Each hop is a round trip before the real request starts. Link to the final URL (scheme, host, trailing slash, locale) instead of relying on the redirect.",
+    warnSeverity: "low",
+    value: (a) => a.ms,
+    cost: (a) => `${fmt(a.ms)}ms in redirects`,
+  },
+  "server-wait": {
+    rule: "slow-server-response",
+    title: "Responses the server took long to start",
+    hint: "The time from the request being sent to its first byte is the server's (or the origin behind a CDN). Cache the response at the edge, make the slow query or render faster, or flush the page's head before the slow part.",
+    warnSeverity: "medium",
+    value: (a) => a.ms,
+    cost: (a) => `${fmt(a.ms)}ms waiting for the first byte`,
+  },
+};
+
+/**
+ * One finding per kind of network advice, located by origin. An origin is
+ * counted once however many pages raised it: by its worst page, since every
+ * page of a site loads the same shared files, with the urls of every page.
+ */
+function networkAdviceFindings(pages: readonly PageResult[]): ScanFinding[] {
+  const byKind = new Map<NetworkAdviceKind, Map<string, { worst: NetworkAdvice; urls: Set<string> }>>();
+  for (const p of pages) {
+    for (const a of p.perfPage?.network.advice ?? []) {
+      const rule = NETWORK_ADVICE_RULES[a.kind];
+      if (!rule) continue; // a kind this version does not know
+      const origins = byKind.get(a.kind) ?? byKind.set(a.kind, new Map()).get(a.kind)!;
+      const seen = origins.get(a.origin);
+      if (!seen) {
+        origins.set(a.origin, { worst: a, urls: new Set(a.urls) });
+        continue;
+      }
+      if (rule.value(a) > rule.value(seen.worst)) seen.worst = a;
+      for (const u of a.urls) seen.urls.add(u);
+    }
+  }
+  const out: ScanFinding[] = [];
+  for (const [kind, origins] of byKind) {
+    const rule = NETWORK_ADVICE_RULES[kind];
+    const hits: Located[] = [...origins].map(([origin, { worst, urls }]) => {
+      const listed = [...urls].slice(0, PERF_PAGE_LIST_CAP);
+      const more = urls.size - listed.length;
+      return {
+        where: origin,
+        value: rule.value(worst),
+        line: `${origin}: ${worst.requestCount} request${worst.requestCount === 1 ? "" : "s"}, ${rule.cost(worst)}, e.g. ${listed.join(", ")}${more > 0 ? ` (+${more} more)` : ""}`,
+      };
+    });
+    out.push(
+      located(hits, {
+        rule: rule.rule,
+        severity: ADVICE_POOR[rule.rule] ? severityOf(hits, ADVICE_POOR[rule.rule]!, rule.warnSeverity) : rule.warnSeverity,
+        category: "perf",
+        title: rule.title,
+        hint: rule.hint,
+      }),
+    );
   }
   return out;
 }

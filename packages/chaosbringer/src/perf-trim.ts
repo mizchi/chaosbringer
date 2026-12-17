@@ -110,6 +110,9 @@ export function toPagePerfSummary(report: PerfReport): PagePerfSummary {
             },
           }
         : {}),
+      ...(report.networkAudit?.advice.length
+        ? { advice: report.networkAudit.advice.map((a) => ({ ...a, urls: a.urls.slice(0, PERF_PAGE_LIST_CAP) })) }
+        : {}),
     },
   };
   if (report.documents) summary.documents = report.documents;

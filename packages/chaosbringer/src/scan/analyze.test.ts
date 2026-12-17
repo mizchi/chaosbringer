@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ErrorCluster } from "../clusters.js";
 import { fakeAction, fakePage, fakeReport, fakeRequest, fakeSpan } from "../perf-fixtures.test-helpers.js";
 import type { PagePerfSummary, PerfSpanReport } from "../types.js";
+import type { NetworkAdvice } from "lightbringer/core";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -607,6 +608,78 @@ describe("analyzeScan: perf", () => {
       fakeReport([fakePage(`${U}/`, fakeSpan("/ :: load"), { perfPage: perfPage({ vitals: { LCP: vital(800) } }) })], [fakeAction(fakeSpan("/ :: click #a"))]),
     );
     expect(r.findings).toEqual([]);
+  });
+});
+
+describe("analyzeScan: network advice", () => {
+  const advice = (o: Partial<NetworkAdvice> & Pick<NetworkAdvice, "kind">): NetworkAdvice => ({
+    origin: "https://cdn.test",
+    requestCount: 1,
+    ms: 0,
+    kb: 0,
+    urls: ["https://cdn.test/a.js"],
+    ...o,
+  });
+  const pageWith = (url: string, a: NetworkAdvice[]) =>
+    fakePage(url, undefined, {
+      perfPage: perfPage({ network: { totalRequests: 5, totalEncodedKB: 100, fromCacheCount: 0, advice: a } }),
+    });
+  const finding = (pages: ReturnType<typeof pageWith>[], rule: string) =>
+    analyzeScan(fakeReport(pages, [])).findings.find((f) => f.rule === rule);
+
+  it("turns each kind of advice into its own rule, located by origin", () => {
+    const r = analyzeScan(
+      fakeReport(
+        [
+          pageWith(`${U}/`, [
+            advice({ kind: "preconnect", origin: "https://fonts.test", ms: 180 }),
+            advice({ kind: "http2", origin: "https://old.test", requestCount: 12, ms: 400 }),
+            advice({ kind: "cache-policy", requestCount: 3, kb: 300 }),
+            advice({ kind: "compression", requestCount: 2, kb: 120 }),
+            advice({ kind: "redirect", ms: 150, urls: ["http://cdn.test/a.js"] }),
+            advice({ kind: "server-wait", origin: "https://api.test", ms: 900 }),
+            advice({ kind: "lcp-priority", kb: 200, urls: ["https://cdn.test/hero.jpg"] }),
+          ]),
+        ],
+        [],
+      ),
+    );
+    expect(rules(r).sort()).toEqual(
+      ["http1-origin", "lcp-low-priority", "missing-preconnect", "redirect-hop", "slow-server-response", "uncompressed-response", "weak-cache-policy"],
+    );
+    const pre = r.findings.find((f) => f.rule === "missing-preconnect")!;
+    expect(pre.where).toEqual(["https://fonts.test"]);
+    expect(pre.evidence[0]).toContain("180ms");
+    expect(r.findings.every((f) => f.category === "perf")).toBe(true);
+  });
+
+  it("counts an origin once across pages, by its worst page, with the urls of every page", () => {
+    const f = finding(
+      [
+        pageWith(`${U}/`, [advice({ kind: "server-wait", origin: "https://api.test", ms: 600, urls: ["https://api.test/a"] })]),
+        pageWith(`${U}/b`, [advice({ kind: "server-wait", origin: "https://api.test", ms: 2000, urls: ["https://api.test/b"] })]),
+      ],
+      "slow-server-response",
+    )!;
+    expect(f.where).toEqual(["https://api.test"]);
+    expect(f.occurrences).toBe(1);
+    expect(f.evidence).toHaveLength(1);
+    expect(f.evidence[0]).toContain("2000ms");
+    expect(f.evidence[0]).toContain("https://api.test/b");
+    expect(f.evidence[0]).toContain("https://api.test/a");
+  });
+
+  it("grades by the measured cost: past the poor bound is high", () => {
+    const t = SCAN_THRESHOLDS.networkAdvice["slow-server-response"];
+    const at = (ms: number) =>
+      finding([pageWith(`${U}/`, [advice({ kind: "server-wait", ms })])], "slow-server-response")!.severity;
+    expect(at(t.poor - 1)).toBe("medium");
+    expect(at(t.poor)).toBe("high");
+  });
+
+  it("names the catalog patterns that show the signal", () => {
+    const f = finding([pageWith(`${U}/`, [advice({ kind: "cache-policy", kb: 300 })])], "weak-cache-policy")!;
+    expect(f.patterns).toEqual([...RULE_PATTERNS["weak-cache-policy"]!]);
   });
 });
 
