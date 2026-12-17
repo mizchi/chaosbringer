@@ -64,6 +64,11 @@ export type EnvSessionOptions = SessionOptions & {
    * memory deltas reflect *retained* memory. Off by default: the GC adds wall time.
    */
   memGc: boolean;
+  /**
+   * PERF_HEAP=1 runs V8's sampling heap profiler across the session and reports
+   * which functions allocated what was still live at the end (after a forced GC).
+   */
+  heapProfile: boolean;
   /** PERF_SETTLE_TIMEOUT (ms, default 5000) */
   settleTimeoutMs: number;
   /** PERF_ASSERT=1 fails the test inline on a budget violation */
@@ -86,6 +91,7 @@ export function sessionOptionsFromEnv(
     trace: env.PERF_TRACE === "1" || cssStats,
     coverage: env.PERF_COV === "1",
     memGc: env.PERF_MEM === "1",
+    heapProfile: env.PERF_HEAP === "1",
     settleTimeoutMs: Number(env.PERF_SETTLE_TIMEOUT ?? String(DEFAULT_SETTLE_TIMEOUT_MS)),
     assert: env.PERF_ASSERT === "1",
   };
@@ -99,7 +105,7 @@ export function sessionOptionsFromEnv(
 export function toSessionOptions(
   o: Pick<
     EnvSessionOptions,
-    "cpuRate" | "netProfile" | "cssStats" | "trace" | "coverage" | "memGc" | "settleTimeoutMs"
+    "cpuRate" | "netProfile" | "cssStats" | "trace" | "coverage" | "memGc" | "heapProfile" | "settleTimeoutMs"
   >,
   tracePath: string,
 ): SessionOptions {
@@ -111,6 +117,7 @@ export function toSessionOptions(
     tracePath,
     coverage: o.coverage,
     memGc: o.memGc,
+    heapProfile: o.heapProfile,
     settleTimeoutMs: o.settleTimeoutMs,
   };
 }

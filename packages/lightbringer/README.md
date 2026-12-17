@@ -22,7 +22,9 @@ a median gate for regressions, and a trace drilldown to the responsible code.
 **Out of scope (non-goals):** a general always-on profiler, cross-scenario / whole-
 suite analysis, and heap-snapshot leak analysis (the retained-object graph — which
 object holds what). Memory is measured as a per-step *load* (heap / buffer / DOM /
-listener gauges and their per-step delta), not as a retained-graph diff.
+listener gauges and their per-step delta), not as a retained-graph diff. The
+opt-in sampling heap profile (`PERF_HEAP=1`) names the functions that allocated
+what stayed live, not who holds it.
 
 ```
 [perf] measure initial load and a follow-up navigation
@@ -427,7 +429,7 @@ next to the slugs; `--gate` reads only the slugs, so a file written before it
 gates as before. Step fields: `goto`, `click`, `fill`+`text`, `press`, `drag`+`by`,
 `waitFor`, `wait`, and a per-step `settle` (`networkidle` (default) / `load` /
 `raf` / a number of ms). Flags: `--repeat N`, `--out DIR`, `--gpu`, `--cpu N`,
-`--net slow-3g|fast-3g|4g`, `--cov`, `--mem`, `--css`, `--trace`, `--headed`.
+`--net slow-3g|fast-3g|4g`, `--cov`, `--mem`, `--heap`, `--css`, `--trace`, `--headed`.
 
 The CLI bundles Playwright; the browser binary is the only prerequisite
 (`npx playwright install chromium`). For CI integration or app-code spans, use the
@@ -448,7 +450,7 @@ pnpm dlx lightbringer run e2e/ --config playwright.config.ts --repeat 5 --emit-b
 It works by injecting a Node loader that swaps the spec's `@playwright/test` `test`
 for the auto-instrumented one (the same as `lightbringer/auto`), so each
 `page.goto` / `getByRole(...).click()` becomes a span. `--config`, `--repeat`
-(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--cov/--css/--trace/--net`)
+(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--heap/--cov/--css/--trace/--net`)
 are forwarded; `--emit-budgets` / `--gate` work per spec file. Same caveat as
 auto-span: a span is one action's own cost, not "until the next assertion".
 
@@ -651,6 +653,24 @@ climbs too. A button that adds and then removes 20 listeners and 100 nodes per
 click read `jsEventListeners` 91→375 without the GC and a flat 29 with it, and was
 flagged as a leak every time. Under `PERF_MEM=1` a non-leaking step reports no trend. This stays inside one scenario, so it isn't
 the out-of-scope cross-scenario analysis.
+
+**Which code allocated it (`PERF_HEAP=1`, `--heap`, `heapProfile: true`).** A
+trend says memory grew; the sampling heap profile says which functions
+allocated what was still live at the end. V8's sampling heap profiler
+(`HeapProfiler.startSampling`, one sample per 32 KiB allocated on average) runs
+from session start to `finish()`, which forces a GC (twice) before reading it,
+so collected garbage drops out. `report.heapProfile` is `{ samplingIntervalBytes,
+totalKB, top }`, `top` being the 10 functions with the most live sampled bytes:
+`{ function, url, line, column, selfKB }` (`line` / `column` are where the
+function is defined, 1-based; an unnamed function is `(anonymous)`, V8's own
+frames keep names such as `(V8 API)`). The summary prints the top 5 under
+`live heap at end`. It is far cheaper than a heap snapshot, but sampled (a small
+total is an estimate) and per run, not per step; the page's target only
+(out-of-process iframes are not sampled). Report-only: no budget, median or
+`regress`. CDP's `Memory.prepareForLeakDetection` /
+`getDOMCountersForLeakDetection` are not used: in Chromium 159 (headless shell
+and the full build) the first fails with "Failed to run leak detection" and the
+session's later commands then never answer.
 
 ### Coverage & chunk-split analysis (`PERF_COV`)
 
@@ -894,7 +914,7 @@ logSummary(report);
 ```
 
 `SessionOptions`: `cpuRate`, `netProfile`, `trace` + `tracePath`, `cssStats`,
-`coverage`, `memGc`, `settleTimeoutMs`, `settle`, `installCollector`,
+`coverage`, `memGc`, `heapProfile`, `settleTimeoutMs`, `settle`, `installCollector`,
 `evaluateTimeoutMs`, `oopif` (count out-of-process iframes' network, default
 `true`), `awaitPaint` (below, default `true`), `excludeCurrentDocument` (above,
 default `false`). The fixture and CLI map the `PERF_*` env vars onto these
@@ -981,7 +1001,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `--gpu` | hardware GL (real GPU / paint numbers) |
 | `--cpu N` | throttle CPU N× |
 | `--net slow-3g\|fast-3g\|4g` | network emulation |
-| `--mem` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
+| `--mem` / `--heap` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
 | `--headed` | show the browser |
 
 ### Env flags (test-fixture mode)
@@ -993,6 +1013,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `PERF_CPU=N` | throttle the CPU N× |
 | `PERF_NET=slow-3g\|fast-3g\|4g` | network emulation |
 | `PERF_MEM=1` | force GC at span boundaries (retained-only memory deltas) |
+| `PERF_HEAP=1` | sampling heap profile: which functions allocated what was live at the end |
 | `PERF_CSS=1` | per-selector SelectorStats in the trace (implies a trace) |
 | `PERF_COV=1` | record JS + CSS coverage across the scenario |
 | `PERF_ASSERT=1` | inline budget gate — fail the test in teardown on a single run |

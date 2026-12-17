@@ -11,6 +11,8 @@
 
 * **Network audit.** The report gets `networkAudit`: per-origin delivery (`origins`: protocols, connections, connection setup time, median server wait) and `advice` (`preconnect`, `http2`, `lcp-priority`, `cache-policy`, `compression`, `redirect`, `server-wait`, each with its origin, requests, measured ms, KB and first urls), from the response's status, connection id, `Cache-Control` / `Expires` / `ETag` / `Last-Modified` / `Content-Encoding` headers and redirect hops the recorder now keeps (`redirectCount` / `redirectMs`; an HSTS upgrade is not a hop), and from `networkFindings`. The summary prints the advice under `network advice`. Absent when no response was recorded, so reports built from records without it are unchanged. Report-only: no budget, median or `regress`.
 
+* **Sampling heap profile.** `SessionOptions.heapProfile` (`PERF_HEAP=1`, `--heap`) runs V8's sampling heap profiler from session start to `finish()`, forces a GC, and reports `heapProfile`: `samplingIntervalBytes`, `totalKB` and the `top` 10 functions by live sampled bytes (`function`, `url`, `line`, `column`, `selfKB`). The summary prints the top 5 under `live heap at end`. Absent unless asked. Report-only: no budget, median or `regress`.
+
 ### Bug Fixes
 
 * **The summary's `lcp` line names the LCP element again.** web-vitals 5+ renamed the attribution field `element` to `target`; `vitals.LCP.attribution` now keeps `target` and the line prints it.

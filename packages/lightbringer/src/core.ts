@@ -109,6 +109,8 @@ export type {
   SpanLayoutShiftSource,
   NetworkReport,
   NetworkAudit,
+  HeapProfileReport,
+  HeapAllocator,
   NetworkAdvice,
   NetworkAdviceKind,
   OriginStat,

@@ -472,3 +472,21 @@ describe("logSummary's request findings", () => {
     expect(printed([])).not.toContain("request findings");
   });
 });
+
+describe("logSummary's live heap", () => {
+  it("prints the sampled live heap and its top allocators", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    report.heapProfile = {
+      samplingIntervalBytes: 32768,
+      totalKB: 640,
+      top: [
+        { function: "leaky", url: "http://x.test/app.js", line: 3, column: 7, selfKB: 512 },
+        { function: "(V8 API)", url: "", line: 0, column: 0, selfKB: 128 },
+      ],
+    };
+    const out = summaryOf(report);
+    expect(out).toContain("  live heap at end (sampled every 32KB, after GC) 640KB");
+    expect(out).toContain("    512KB  leaky  /app.js:3:7");
+    expect(out).toContain("    128KB  (V8 API)\n");
+  });
+});

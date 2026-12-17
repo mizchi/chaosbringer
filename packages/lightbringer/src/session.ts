@@ -21,6 +21,10 @@ import {
   type CSSCoverageEntry,
 } from "./analyze/coverage";
 import type { NetReq } from "./analyze/network";
+import { summarizeHeapProfile, type HeapProfileReport, type SamplingHeapProfileNode } from "./analyze/heap-profile";
+
+/** V8's default: one sample per 32 KiB allocated on average. */
+const HEAP_SAMPLING_INTERVAL = 32768;
 import type {
   CssProfile,
   MediaReport,
@@ -51,6 +55,13 @@ export interface SessionOptions {
   coverage?: boolean;
   /** force a GC at span boundaries (retained-only memory deltas) */
   memGc?: boolean;
+  /**
+   * run V8's sampling heap profiler from start to finish and report, as
+   * `heapProfile`, which functions allocated what was still live at the end
+   * (after a forced GC). The page's target only: out-of-process iframes are not
+   * sampled.
+   */
+  heapProfile?: boolean;
   /** max time to wait for settle before marking a span capped (ms, default 5000) */
   settleTimeoutMs?: number;
   /** default settle for measure()/end() (default: two animation frames) */
@@ -490,6 +501,10 @@ export async function startSession(
     for (const p of early) accumulator.add(p);
 
     await client.send("Performance.enable");
+    if (opts.heapProfile) {
+      await client.send("HeapProfiler.enable");
+      await client.send("HeapProfiler.startSampling", { samplingInterval: HEAP_SAMPLING_INTERVAL });
+    }
     if (cpuRate > 1)
       await client.send("Emulation.setCPUThrottlingRate", { rate: cpuRate });
     const netConditions = opts.netProfile
@@ -590,6 +605,18 @@ export async function startSession(
       () => undefined,
     );
 
+    // Twice, as the span-boundary GC does: one leaves recently promoted objects.
+    // Only what survives is in the profile (the sampler drops collected objects).
+    let heapProfile: HeapProfileReport | undefined;
+    if (opts.heapProfile) {
+      await client.send("HeapProfiler.collectGarbage").catch(() => {});
+      await client.send("HeapProfiler.collectGarbage").catch(() => {});
+      const sampled = (await client.send("HeapProfiler.stopSampling").catch(() => undefined)) as
+        | { profile?: { head: SamplingHeapProfileNode } }
+        | undefined;
+      if (sampled?.profile) heapProfile = summarizeHeapProfile(sampled.profile, HEAP_SAMPLING_INTERVAL);
+    }
+
     const url = page.url();
     const reqs = finishNetwork();
     // Leave the OOPIF targets: a page that outlives the session (CDP attach)
@@ -621,6 +648,7 @@ export async function startSession(
     )
       report.media = media;
     if (coverage) report.coverage = coverage;
+    if (heapProfile) report.heapProfile = heapProfile;
     if (glRenderer) report.glRenderer = glRenderer;
     if (pageErrors.length) report.pageErrors = pageErrors;
     if (Object.keys(controller.vitalsBudget).length > 0)

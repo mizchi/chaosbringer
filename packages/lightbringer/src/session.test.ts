@@ -73,3 +73,59 @@ describe("startSession binding teardown", () => {
     expect(bindings.has(EMIT_BINDING)).toBe(false);
   });
 });
+
+describe("startSession heap sampling", () => {
+  const page = () =>
+    ({
+      on() {},
+      off() {},
+      coverage: undefined,
+      url: () => "http://localhost/",
+      isClosed: () => false,
+      async addInitScript() {
+        return { dispose: async () => {} };
+      },
+      async evaluate() {
+        return null;
+      },
+    }) as unknown as Page;
+  const opts = { oopif: false, awaitPaint: false, installCollector: false } as const;
+  const profile = {
+    head: {
+      callFrame: { functionName: "(root)", url: "", lineNumber: -1, columnNumber: -1, scriptId: "0" },
+      selfSize: 0,
+      id: 1,
+      children: [
+        { callFrame: { functionName: "leaky", url: "http://localhost/app.js", lineNumber: 2, columnNumber: 0, scriptId: "1" }, selfSize: 65536, id: 2, children: [] },
+      ],
+    },
+    samples: [],
+  };
+
+  it("samples from start to finish, collects garbage before reading, and reports what stayed live", async () => {
+    const { client, log } = fakeClient();
+    type Send = (method: string, params?: { name?: string }) => Promise<unknown>;
+    const raw = client as unknown as { send: Send };
+    const send = raw.send.bind(raw);
+    raw.send = async (method, params) =>
+      method === "HeapProfiler.stopSampling" ? (log.push(method), { profile }) : send(method, params);
+    const s = await startSession(page(), client, { ...opts, heapProfile: true });
+    expect(log).toContain("HeapProfiler.startSampling");
+    const { report } = await s.finish("heap");
+    const stop = log.indexOf("HeapProfiler.stopSampling");
+    expect(log.lastIndexOf("HeapProfiler.collectGarbage", stop)).toBeGreaterThan(log.indexOf("HeapProfiler.startSampling"));
+    expect(report.heapProfile).toEqual({
+      samplingIntervalBytes: 32768,
+      totalKB: 64,
+      top: [{ function: "leaky", url: "http://localhost/app.js", line: 3, column: 1, selfKB: 64 }],
+    });
+  });
+
+  it("does not touch the heap profiler unless asked", async () => {
+    const { client, log } = fakeClient();
+    const s = await startSession(page(), client, opts);
+    const { report } = await s.finish("no-heap");
+    expect(log.filter((m) => m.startsWith("HeapProfiler."))).toEqual([]);
+    expect(report).not.toHaveProperty("heapProfile");
+  });
+});

@@ -489,6 +489,15 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       );
     }
   }
+  if (report.heapProfile) {
+    const h = report.heapProfile;
+    lines.push("");
+    lines.push(`  ${p.bold("live heap at end")} ${p.dim(`(sampled every ${h.samplingIntervalBytes / 1024}KB, after GC)`)} ${h.totalKB}KB`);
+    for (const t of h.top.slice(0, 5)) {
+      const where = t.url ? `${shortenUrl(t.url)}:${t.line}:${t.column}` : "";
+      lines.push(`    ${t.selfKB}KB  ${t.function}  ${p.dim(where)}`.trimEnd());
+    }
+  }
   if (report.css) {
     const c = report.css;
     // elements × selectors is the recalc-cost ceiling; flag when it's large

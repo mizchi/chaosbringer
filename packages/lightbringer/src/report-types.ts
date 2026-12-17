@@ -13,6 +13,7 @@ import type {
 } from "./analyze/vitals";
 import type { NetworkFindings } from "./analyze/request-findings";
 import type { NetworkAudit } from "./analyze/network-audit";
+import type { HeapProfileReport } from "./analyze/heap-profile";
 
 // ---------------------------------------------------------------------------
 // Report types (the contract layer). The per-domain fragment types
@@ -181,6 +182,12 @@ export interface PerfReport {
    * one document was observed (the top-level `vitals` are the last one's).
    */
   documents?: DocumentReport[];
+  /**
+   * Which functions allocated what was still live at the end of the run (after
+   * a forced GC), from V8's sampling heap profiler. Only with `heapProfile`
+   * (PERF_HEAP=1, --heap). Report-only.
+   */
+  heapProfile?: HeapProfileReport;
   /** memory growth across repeated steps (from measureRepeat); leak signal */
   trends?: MemoryTrend[];
   tracePath?: string;
