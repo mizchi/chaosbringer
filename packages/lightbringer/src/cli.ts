@@ -27,7 +27,7 @@ import {
 import { emitSlugBudgets, floorsFromArgv, slugBudgets, type SlugBudgetsFile } from "./cli-budgets";
 import { RUN_REPORT_RE, runArtifactPath, slugOfRunReport, slugify } from "./artifacts";
 import { sessionOptionsFromEnv, toSessionOptions } from "./config";
-import { netProfileByName } from "./defaults";
+import { cacheModeByName, netProfileByName, withPacketLoss } from "./defaults";
 import { hostLocale } from "./locale";
 
 interface Step {
@@ -58,7 +58,8 @@ if (argv[0] !== "run" || !argv[1]) {
     "usage: lightbringer run <scenario.json | existing-spec.ts> [--repeat N] [--out DIR]\n" +
       "       (a .json runs a declarative scenario; anything else runs an existing\n" +
       "        Playwright spec via `playwright test` + the repo's own config)\n" +
-      "       [--gpu] [--cpu N] [--net slow-3g|fast-3g|4g] [--cov] [--mem] [--css]\n" +
+      "       [--gpu] [--cpu N] [--net slow-3g|fast-3g|4g] [--net-loss PERCENT]\n" +
+      "       [--cache cold|warm|disabled] [--cov] [--mem] [--css]\n" +
       "       [--trace] [--headed] [--emit-budgets [--floor <metric>=<n>]...] [--gate]",
   );
   process.exit(1);
@@ -85,6 +86,22 @@ const repeat = Math.max(1, Number(opt("repeat", "1")));
 const outDir = path.resolve(opt("out", "perf-results")!);
 const cpuRate = Number(opt("cpu", "1"));
 const netName = opt("net");
+const netLoss = opt("net-loss");
+const cacheName = opt("cache");
+// Refused before anything runs, like a bad --floor.
+const refuse = (message: string): never => {
+  console.error(`[lightbringer] ${message}`);
+  process.exit(1);
+};
+if (netLoss !== undefined && withPacketLoss(null, netLoss) === null)
+  refuse(`--net-loss "${netLoss}": a percent in (0, 100]`);
+if (cacheName !== undefined && cacheName !== "warm" && cacheModeByName(cacheName) === null)
+  refuse(`--cache "${cacheName}": cold, warm or disabled`);
+// A warm run loads the scenario's URL once before measuring; a spec has no URL
+// to load and runs each test once.
+if (cacheName === "warm" && !argv[1]!.endsWith(".json"))
+  refuse("--cache warm needs a .json scenario: an existing spec is run once per test");
+const cache = cacheModeByName(cacheName);
 const gpu = flags.has("--gpu");
 const headed = flags.has("--headed");
 const cov = flags.has("--cov");
@@ -94,7 +111,7 @@ const trace = flags.has("--trace") || css;
 const emitBudgetsFlag = flags.has("--emit-budgets");
 const gateFlag = flags.has("--gate");
 
-const netProfile = netProfileByName(netName);
+const netProfile = withPacketLoss(netProfileByName(netName), netLoss);
 // Flags drive the CLI; PERF_* env vars still supply what has no flag
 // (PERF_SETTLE_TIMEOUT), exactly as before.
 const envOpts = sessionOptionsFromEnv();
@@ -147,6 +164,11 @@ async function runOnce(index: number): Promise<PerfReport> {
     const ctxOpts: BrowserContextOptions = { locale: hostLocale(), ...(scenario.viewport ? { viewport: scenario.viewport } : {}) };
     const context = await browser.newContext(ctxOpts);
     const page = await context.newPage();
+    if (cacheName === "warm") {
+      // fill the HTTP cache from one unmeasured load, then start from a blank page as a cold run does
+      await page.goto(scenario.url).catch(() => {});
+      await page.goto("about:blank");
+    }
     const client = await context.newCDPSession(page);
     fs.mkdirSync(outDir, { recursive: true });
     const runTag = `run${index}`;
@@ -158,6 +180,7 @@ async function runOnce(index: number): Promise<PerfReport> {
         {
           cpuRate,
           netProfile,
+          cache,
           coverage: cov,
           memGc: mem,
           cssStats: css,
@@ -253,6 +276,8 @@ function runSpecMode() {
   if (trace) env.PERF_TRACE = "1";
   if (gpu) env.PERF_GPU = "1";
   if (netName) env.PERF_NET = netName;
+  if (netLoss) env.PERF_NET_LOSS = netLoss;
+  if (cache) env.PERF_CACHE = cache;
   const args = ["playwright", "test", scenarioPath];
   const cfg = opt("config");
   if (cfg) args.push("--config", cfg);
