@@ -16,6 +16,7 @@ import {
 import { buildSpanLayoutShift } from "./analyze/layout-shift";
 import { buildNetworkFindings } from "./analyze/request-findings";
 import { auditNetwork } from "./analyze/network-audit";
+import { buildNavigations, type NavigationReport } from "./analyze/navigation";
 import { buildTrends } from "./analyze/memory";
 import type { CoverageReport } from "./analyze/coverage";
 import {
@@ -161,6 +162,7 @@ export function buildReport(
   const lcpUrl = vitals.LCP?.attribution.url;
   const networkFindings = buildNetworkFindings(reqs, typeof lcpUrl === "string" ? lcpUrl : undefined, last?.timeOrigin, spans);
   const networkAudit = auditNetwork(reqs, networkFindings);
+  const navigations = buildNavigations(docs, reqs);
 
   const { longTasks, loaf } = entries;
   const documentStarts = entries.documents.map((d) => d.timeOrigin);
@@ -201,18 +203,38 @@ export function buildReport(
     network: buildGlobalNetwork(reqs, firstPartyDomain),
     ...(networkFindings ? { networkFindings } : {}),
     ...(networkAudit.origins.length > 0 || networkAudit.advice.length > 0 ? { networkAudit } : {}),
+    ...(docs.length === 1 && navigations[0] ? { navigation: navigations[0] } : {}),
     ...(trends.length ? { trends } : {}),
     ...(softNavigations.length ? { softNavigations } : {}),
     ...(docs.length > 1
       ? {
-          documents: docs.map((d) => ({
+          documents: docs.map((d, i) => ({
             url: d.url,
             timeOrigin: d.timeOrigin,
             vitals: toVitalSamples(d.vitals),
+            ...(navigations[i] ? { navigation: navigations[i] } : {}),
           })),
         }
       : {}),
   };
+}
+
+/** The summary's `nav` line (and a `bfcache` line on a miss) for one navigation. */
+function navigationLines(n: NavigationReport, url?: string): string[] {
+  const p = palette;
+  const phases: Array<[string, number | undefined]> = [
+    ["queue", n.queueMs], ["dns", n.dnsMs], ["connect", n.connectMs], ["tls", n.tlsMs], ["server", n.waitMs],
+  ];
+  const parts = [
+    ...(n.redirectCount !== undefined ? [`redirect ${n.redirectCount} (${n.redirectMs ?? 0}ms)`] : []),
+    ...phases.filter(([, v]) => v !== undefined).map(([k, v]) => `${k} ${v}`),
+  ];
+  const tail = parts.length && phases.some(([, v]) => v !== undefined) ? "ms" : "";
+  const body = n.activationStart !== undefined ? `prerendered, activated at ${n.activationStart}ms` : parts.join(" / ") + tail;
+  const out = [`    ${p.dim("nav   ")} ${[n.type, body, url && p.dim(url)].filter(Boolean).join("  ")}`];
+  if (n.bfcache === "disabled") out.push(p.dim("    bfcache disabled (launched with --disable-back-forward-cache)"));
+  else if (n.bfcache) out.push(`    ${p.dim("bfcache")} ${p.yellow(`not restored: ${n.bfcache.map((b) => b.reason).join(", ")}`)}`);
+  return out;
 }
 
 export function logSummary(report: PerfReport, memGc: boolean = false): void {
@@ -249,6 +271,10 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
     lines.push(
       p.dim(`    ${report.documents.length} documents observed; vitals above are the last (${shortenUrl(report.url)})`),
     );
+  }
+  if (report.navigation) lines.push(...navigationLines(report.navigation));
+  for (const d of report.documents ?? []) {
+    if (d.navigation) lines.push(...navigationLines(d.navigation, shortenUrl(d.url)));
   }
   // finish() waited for a paint the browser drew but had not presented, and
   // frames stopped for longer than the wait: the vitals above miss it.

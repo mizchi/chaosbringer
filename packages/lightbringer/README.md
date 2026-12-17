@@ -332,6 +332,29 @@ Use it, not `memory.documentsDelta`, to tell a navigating step: under
 `PERF_MEM=1` the forced GC at span end collects the document left behind before
 the reading, so `documentsDelta` reads 0 on a navigation.
 
+**Navigation.** How each document was navigated to is in `report.navigation`
+when the run visited one document, and in each `report.documents[i].navigation`
+when it visited more:
+
+| Field | Source | Absent when |
+| --- | --- | --- |
+| `type` | `PerformanceNavigationTiming.type` (`navigate`, `reload`, `back_forward`, `prerender`) | the collector did not run in the document |
+| `activationStart` | ms from `timeOrigin` when a prerendered page was activated | the page was not prerendered; with it, no breakdown follows (the request ran before lightbringer attached) |
+| `redirectCount`, `redirectMs` | the main-frame Document request's redirect hops, first hop start to last hop start (an HSTS upgrade is not a hop) | no redirect |
+| `queueMs`, `dnsMs`, `connectMs`, `tlsMs`, `waitMs` | the final hop's CDP timing, as in a request's `timing` below (`waitMs` is the server wait) | the phase did not happen (a reused connection has no DNS / connect / TLS; a cache or service-worker response has only the queue) |
+| `bfcache` | `Page.backForwardCacheNotUsed`: `[{ reason, type }]`, why the back/forward navigation was not restored; `"disabled"` when the only reason is `BackForwardCacheDisabledByCommandLine` | no miss was observed: not a back/forward navigation, the page was restored (a restored page is the earlier document again, not a new entry in `documents`), or the navigation happened before the session started. Absent does not prove a restore |
+
+The document is joined to the main frame's Document request by order and by
+the URL it was navigated to (`PerformanceNavigationTiming.name`, which
+`history.replaceState` does not change); a failed attempt and a 204 / 205 are
+not candidates, and iframe and out-of-process iframe documents are never
+taken. With no matching request (a document loaded before the session started)
+only `type` is reported. Playwright launches
+Chromium with `--disable-back-forward-cache`, and the default headless shell
+never restores a page: to see real bfcache misses, launch the full build with
+`chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] })`.
+The summary prints a `nav` line per document and a `bfcache` line on a miss.
+Report-only: no budget, median or `regress`.
 **Soft navigations (single-page apps, `PERF_SOFTNAV=1`, `--soft-nav`,
 `softNavigations: true`).** A same-document route change the
 browser attributes to an interaction (a click that pushes a history entry and

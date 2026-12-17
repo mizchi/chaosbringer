@@ -125,6 +125,8 @@ automatically when the output isn't a terminal (CI logs, `> file`).
 | --- | --- |
 | `vitals LCP/INP/CLS/TTFB` | The Core Web Vitals with their good/needs-improvement/poor rating. `INP=n/a` just means no interaction happened. |
 | `lcp ttfb / load-delay / load / render-delay <element>` | **Where the LCP time went** (the `<element>` suffix is `attribution.target`, the LCP element). Here LCP=924ms is almost all `render-delay` (662ms) — the largest element was painted late, not slow to download. That points at render-blocking work, not the network. |
+| `nav type  redirect N (Nms) / queue / dns / connect / tls / server Nms` | **How the document was navigated to and where its time before the first byte went** (`report.navigation`, or each `documents[i].navigation` with the document's URL at the end). A phase that did not happen is left out. A prerendered page prints `prerendered, activated at Nms` instead. |
+| `bfcache not restored: <reasons>` | A back/forward navigation that was not restored from the bfcache, with Chrome's reasons (`Page.backForwardCacheNotUsed`). `bfcache disabled (launched with --disable-back-forward-cache)` means Playwright's default launch turned it off, see README. |
 | `render-blocking: N css, M js` | Resources in `<head>` that hold up first paint (stylesheets + non-async/defer classic scripts). The list names the worst offenders. |
 
 **Per-span block** (one per `perf.measure` / auto-span). The first line is
