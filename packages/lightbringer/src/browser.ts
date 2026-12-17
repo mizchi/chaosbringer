@@ -116,6 +116,12 @@ export interface DrainPayload {
   layoutShifts?: LayoutShiftEntry[];
   /** PerformanceObserver.supportedEntryTypes includes "layout-shift" */
   layoutShiftSupported?: boolean;
+  /** PerformanceNavigationTiming.type of this document */
+  navigationType?: string;
+  /** PerformanceNavigationTiming.name: the URL this document was navigated to */
+  navigationUrl?: string;
+  /** PerformanceNavigationTiming.activationStart, only when > 0 (a prerendered page that was activated) */
+  activationStart?: number;
   /**
    * true when performance.now was already replaced by page JS (not native) when
    * the collector was installed — e.g. a clock-skew init script ran first — so
@@ -572,9 +578,28 @@ export function browserCollector(opts?: CollectorOptions) {
     return out;
   };
 
+  // Read at drain time: the entry's type and activationStart are set from the
+  // start, and a document restored from the bfcache keeps its original entry.
+  const navigationEntry = (): { navigationType?: string; navigationUrl?: string; activationStart?: number } => {
+    try {
+      const n = performance.getEntriesByType("navigation")[0] as
+        | { type?: unknown; name?: unknown; activationStart?: unknown }
+        | undefined;
+      if (!n) return {};
+      return {
+        ...(typeof n.type === "string" ? { navigationType: n.type } : {}),
+        ...(typeof n.name === "string" && n.name ? { navigationUrl: n.name } : {}),
+        ...(typeof n.activationStart === "number" && n.activationStart > 0 ? { activationStart: n.activationStart } : {}),
+      };
+    } catch {
+      return {};
+    }
+  };
+
   store.drain = () => {
     if (store.flush) store.flush();
     return {
+      ...navigationEntry(),
       timeOrigin,
       url: location.href,
       vitals: plainVitals(),
