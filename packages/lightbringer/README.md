@@ -156,8 +156,8 @@ Per **span** (one `perf.measure(name, action)` region):
   - `connectionQueued` — a request on an HTTP/1.x origin queued more than
     50 ms while, at some instant during the queue, at least 6 other requests to
     that origin held a connection at once (6 is Chromium's per-host connection
-    limit). This finding starts at CDP's `requestTime`, excluding route holds
-    before that timestamp. The peak is used rather than the count when the
+    limit). This finding starts at CDP's `requestTime`: time before it (a
+    `page.route` hold, for one) is not counted as queueing. The peak is used rather than the count when the
     queue ends: a socket was just freed, so at that instant the count
     reads 5 even when the pool was full; the cost is that a brief overlap of 6
     during a long queue also fires. Another request counts from the end of its own queue phase (from its
@@ -1058,10 +1058,14 @@ Things that bite, learned from the accuracy probe:
   span's requests; only the per-request `requests[]` list is truncated, so a
   request-heavy page doesn't bloat every report.
 - **`connectionQueued` estimates pool occupancy.** Per-request
-  `timing.queueMs` can include a `page.route` hold before CDP's `requestTime`.
-  The finding starts at `requestTime`. Other requests without CDP timing
-  count from their request start, so hung requests, route-fulfilled responses,
-  and requests cancelled before a response can inflate the count. Chromium
+  `timing.queueMs` includes everything before CDP's `requestTime` (a
+  `page.route` hold, for one); the finding starts at `requestTime`. Other
+  requests without CDP timing count from their request start until they end,
+  though they take no connection, so hung requests (chaosbringer's `hang`
+  fault), route-fulfilled responses, and requests cancelled before a response
+  can inflate the count. Read `connectionQueued` from a run without hung or
+  route-fulfilled requests, or navigations that cancel in-flight requests, on
+  that origin. Chromium
   also keeps separate connection pools for credentialed and uncredentialed requests and
   per network isolation key (e.g. a cross-site iframe), while the finding counts
   every request to the origin, so it can over-count the requests competing for
