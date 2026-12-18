@@ -424,3 +424,53 @@ describe("buildReport interaction attribution", () => {
     expect(JSON.stringify(r.spans[0].cpu)).not.toMatch(/scriptTimings|epochStyleAndLayoutStart|renderStart/);
   });
 });
+
+describe("soft navigations", () => {
+  const soft = (navigationId: number, url: string, startTime: number, vitals: Record<string, ReturnType<typeof vital>>) => ({
+    navigationId,
+    url,
+    startTime,
+    vitals,
+  });
+  const printed = (r: ReturnType<typeof buildReport>) => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      logSummary(r);
+      return spy.mock.calls.map((c) => String(c[0])).join("\n");
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("merges each soft navigation's metrics across drains, last write wins, in start order", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ softNavigations: [soft(9, "http://x.test/b", 1100, { FCP: vital("FCP", 40) })] }));
+    acc.add(payload({ softNavigations: [soft(7, "http://x.test/a", 500, { LCP: vital("LCP", 60) }), soft(9, "http://x.test/b", 1100, { FCP: vital("FCP", 45), INP: vital("INP", 80) })] }));
+    expect(acc.documents[0].softNavigations?.map((s) => [s.url, Object.keys(s.vitals).sort(), s.vitals.FCP?.value])).toEqual([
+      ["http://x.test/a", ["LCP"], undefined],
+      ["http://x.test/b", ["FCP", "INP"], 45],
+    ]);
+  });
+
+  it("reports them per route in navigation order, and nothing without any", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ timeOrigin: 1_000_000, url: "http://x.test/", softNavigations: [soft(7, "http://x.test/a", 488.7, { FCP: vital("FCP", 47.3), LCP: vital("LCP", 75) })] }));
+    acc.add(payload({ timeOrigin: 2_000_000, url: "http://x.test/next", softNavigations: [soft(3, "http://x.test/next/b", 120, { INP: vital("INP", 120) })] }));
+    const r = buildReport("t", "http://x.test/", acc, [span("s", 1_000_000, 1_001_000)], []);
+    expect(r.softNavigations).toEqual([
+      { url: "http://x.test/a", startMs: 488.7, vitals: { FCP: { value: 47.3, rating: "good", attribution: {} }, LCP: { value: 75, rating: "good", attribution: {} } } },
+      { url: "http://x.test/next/b", startMs: 120, vitals: { INP: { value: 120, rating: "good", attribution: {} } } },
+    ]);
+    const none = new PerfAccumulator();
+    none.add(payload());
+    expect(buildReport("t", "http://x.test/", none, [span("s", 1_000_000, 1_001_000)], [])).not.toHaveProperty("softNavigations");
+  });
+
+  it("prints a line per soft navigation", () => {
+    const acc = new PerfAccumulator();
+    acc.add(payload({ softNavigations: [soft(7, "http://x.test/a", 488.7, { FCP: vital("FCP", 47.3), LCP: vital("LCP", 75), CLS: vital("CLS", 0) })] }));
+    const out = printed(buildReport("t", "http://x.test/", acc, [span("s", 1_000_000, 1_001_000)], []));
+    expect(out).toContain("  soft navigations (per route, from the interaction that started each)");
+    expect(out).toContain("    /a  at 488.7ms  FCP=47.3 (good)  LCP=75 (good)  INP=n/a  CLS=0 (good)");
+  });
+});

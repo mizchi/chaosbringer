@@ -20,6 +20,18 @@ export interface BrowserMetric {
   attribution?: Record<string, unknown>;
 }
 
+/** One soft navigation as the collector drains it. */
+export interface SoftNavigationRaw {
+  /** PerformanceEntry.navigationId of the soft navigation */
+  navigationId: number;
+  /** the URL navigated to */
+  url: string;
+  /** ms from the document's timeOrigin: the interaction that started it */
+  startTime: number;
+  /** FCP, LCP, INP, CLS of this soft navigation, as web-vitals measures them from its start */
+  vitals: Record<string, BrowserMetric>;
+}
+
 export interface LongTaskEntry {
   start: number;
   duration: number;
@@ -122,6 +134,12 @@ export interface DrainPayload {
   navigationUrl?: string;
   /** PerformanceNavigationTiming.activationStart, only when > 0 (a prerendered page that was activated) */
   activationStart?: number;
+  /**
+   * web-vitals' metrics of each soft navigation (a same-document route change
+   * the browser attributed to an interaction), latest 50, in the order they
+   * started. Absent when the browser reports no soft navigations.
+   */
+  softNavigations?: SoftNavigationRaw[];
   /**
    * true when performance.now was already replaced by page JS (not native) when
    * the collector was installed — e.g. a clock-skew init script ran first — so
@@ -229,6 +247,12 @@ export interface CollectorOptions {
    * measures.
    */
   frames?: boolean;
+  /**
+   * Also measure each soft navigation's vitals (default false): web-vitals'
+   * callbacks are registered a second time with reportSoftNavs, which adds
+   * their event listeners to the page and so moves `jsEventListeners`.
+   */
+  softNavigations?: boolean;
 }
 
 export function browserCollector(opts?: CollectorOptions) {
@@ -318,6 +342,54 @@ export function browserCollector(opts?: CollectorOptions) {
     wv.onINP(record, { reportAllChanges: true });
     wv.onTTFB(record);
     wv.onFCP(record);
+  }
+  // Soft navigations: a second set of callbacks, as web-vitals advises, so the
+  // page's own vitals above keep measuring as before (with reportSoftNavs they
+  // would be finalized at the first soft navigation). TTFB is 0 for one.
+  const SOFT_NAV_MAX = 50;
+  const softNavs = new Map<number, { url: string; startTime: number; vitals: Record<string, BrowserMetric> }>();
+  const softNavSupported =
+    (PerformanceObserver as unknown as { supportedEntryTypes?: readonly string[] }).supportedEntryTypes?.includes(
+      "soft-navigation",
+    ) === true;
+  const softNavOn = !!wv && softNavSupported && opts?.softNavigations === true;
+  const softNav = (id: number, url: unknown, startTime: unknown) => {
+    let nav = softNavs.get(id);
+    if (!nav) {
+      nav = { url: typeof url === "string" ? url : "", startTime: typeof startTime === "number" ? startTime : 0, vitals: {} };
+      softNavs.set(id, nav);
+      if (softNavs.size > SOFT_NAV_MAX) softNavs.delete(softNavs.keys().next().value!);
+    }
+    return nav;
+  };
+  // The soft-navigation entry itself, read by flush() too: web-vitals' own
+  // observer callbacks run asynchronously, so a route change right before the
+  // final drain could otherwise miss its FCP. Same formula as web-vitals.
+  const drainSoftNav = (entries: PerformanceEntryList) => {
+    for (const e of entries as unknown as Array<{ navigationId?: unknown; name: string; startTime: number; presentationTime?: number; paintTime?: number }>) {
+      if (typeof e.navigationId !== "number") continue;
+      const nav = softNav(e.navigationId, e.name, e.startTime);
+      if (nav.vitals.FCP) continue;
+      const value = Math.max((e.presentationTime || e.paintTime || 0) - e.startTime, 0);
+      nav.vitals.FCP = { name: "FCP", value, rating: value <= 1800 ? "good" : value <= 3000 ? "needs-improvement" : "poor" };
+    }
+  };
+  if (softNavOn) {
+    const recordSoft = (m: BrowserMetric) => {
+      const s = m as BrowserMetric & {
+        navigationType?: unknown;
+        navigationId?: unknown;
+        navigationURL?: unknown;
+        navigationStartTime?: unknown;
+      };
+      if (s.navigationType !== "soft-navigation" || typeof s.navigationId !== "number") return;
+      softNav(s.navigationId, s.navigationURL, s.navigationStartTime).vitals[m.name] = m;
+    };
+    const soft = { reportAllChanges: true, reportSoftNavs: true };
+    wv.onLCP(recordSoft, soft);
+    wv.onCLS(recordSoft, soft);
+    wv.onINP(recordSoft, soft);
+    wv.onFCP(recordSoft, { reportSoftNavs: true });
   }
 
   // Handlers are shared between the observer callback and flush(): PerformanceObserver
@@ -529,6 +601,7 @@ export function browserCollector(opts?: CollectorOptions) {
   // Shift callbacks are batched per frame, and a drain payload with nothing
   // else buffered is small: an accepted cost on continuously shifting pages.
   observe(drainLayoutShift, { type: "layout-shift", buffered: true });
+  if (softNavOn) observe(drainSoftNav, { type: "soft-navigation", buffered: true } as PerformanceObserverInit);
 
   store.flush = () => {
     for (const obs of observers) {
@@ -540,16 +613,17 @@ export function browserCollector(opts?: CollectorOptions) {
       else if (type === "measure") drainMeasure(records);
       else if (type === "event" || type === "first-input") drainEvent(records);
       else if (type === "layout-shift") drainLayoutShift(records);
+      else if (type === "soft-navigation") drainSoftNav(records);
     }
   };
 
   // Keep only JSON-safe primitive attribution fields: that is all the report
   // keeps (pickAttribution), and it makes the payload safe to JSON.stringify
   // (raw attribution holds PerformanceEntry / DOM references).
-  const plainVitals = (): Record<string, BrowserMetric> => {
+  const plainVitals = (vitals: Record<string, BrowserMetric> = store.vitals): Record<string, BrowserMetric> => {
     const out: Record<string, BrowserMetric> = {};
-    for (const name of Object.keys(store.vitals)) {
-      const m = store.vitals[name];
+    for (const name of Object.keys(vitals)) {
+      const m = vitals[name];
       const attribution: Record<string, unknown> = {};
       const src = m.attribution;
       if (src && typeof src === "object") {
@@ -611,6 +685,16 @@ export function browserCollector(opts?: CollectorOptions) {
       layoutShiftSupported,
       frames: store.frames.splice(0),
       clockPatched,
+      ...(softNavs.size > 0
+        ? {
+            softNavigations: [...softNavs].map(([navigationId, n]) => ({
+              navigationId,
+              url: n.url,
+              startTime: n.startTime,
+              vitals: plainVitals(n.vitals),
+            })),
+          }
+        : {}),
     };
   };
 
