@@ -14,6 +14,7 @@ import type {
 import type { NetworkFindings } from "./analyze/request-findings";
 import type { NetworkAudit } from "./analyze/network-audit";
 import type { NavigationReport } from "./analyze/navigation";
+import type { CompositingReport } from "./analyze/compositing";
 
 // ---------------------------------------------------------------------------
 // Report types (the contract layer). The per-domain fragment types
@@ -195,6 +196,12 @@ export interface PerfReport {
    * Absent when the browser reported none. Report-only.
    */
   softNavigations?: SoftNavigationReport[];
+  /**
+   * Animations that ran on the main thread instead of the compositor, and the
+   * page's layer count with why its layers exist. Only with `compositing`
+   * (PERF_COMPOSITING=1, --compositing). Report-only.
+   */
+  compositing?: CompositingReport;
   /** memory growth across repeated steps (from measureRepeat); leak signal */
   trends?: MemoryTrend[];
   tracePath?: string;

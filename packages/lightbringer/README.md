@@ -474,7 +474,7 @@ gates as before. Step fields: `goto`, `click`, `fill`+`text`, `press`, `drag`+`b
 `waitFor`, `wait`, and a per-step `settle` (`networkidle` (default) / `load` /
 `raf` / a number of ms). Flags: `--repeat N`, `--out DIR`, `--gpu`, `--cpu N`,
 `--net slow-3g|fast-3g|4g`, `--net-loss PERCENT`, `--cache cold|warm|disabled`,
-`--cov`, `--mem`, `--soft-nav`, `--css`, `--trace`, `--headed`.
+`--cov`, `--mem`, `--soft-nav`, `--compositing`, `--css`, `--trace`, `--headed`.
 
 The CLI bundles Playwright; the browser binary is the only prerequisite
 (`npx playwright install chromium`). For CI integration or app-code spans, use the
@@ -495,7 +495,7 @@ pnpm dlx lightbringer run e2e/ --config playwright.config.ts --repeat 5 --emit-b
 It works by injecting a Node loader that swaps the spec's `@playwright/test` `test`
 for the auto-instrumented one (the same as `lightbringer/auto`), so each
 `page.goto` / `getByRole(...).click()` becomes a span. `--config`, `--repeat`
-(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--soft-nav/--cov/--css/--trace/--net/--net-loss/--cache`)
+(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--soft-nav/--compositing/--cov/--css/--trace/--net/--net-loss/--cache`)
 are forwarded (`--cache warm` is refused: a spec has no URL to load first); `--emit-budgets` / `--gate` work per spec file. Same caveat as
 auto-span: a span is one action's own cost, not "until the next assertion".
 
@@ -711,6 +711,31 @@ climbs too. A button that adds and then removes 20 listeners and 100 nodes per
 click read `jsEventListeners` 91→375 without the GC and a flat 29 with it, and was
 flagged as a leak every time. Under `PERF_MEM=1` a non-leaking step reports no trend. This stays inside one scenario, so it isn't
 the out-of-scope cross-scenario analysis.
+
+### Compositing (`PERF_COMPOSITING`)
+
+`PERF_COMPOSITING=1` (`--compositing`, `compositing: true`) reports
+`report.compositing`:
+
+- `nonCompositedAnimations` — the first 20 animations that ran on the main
+  thread instead of the compositor (they jank when the main thread is busy):
+  `{ name, node, unsupportedProperties, reasons }`. They come from the
+  `blink.animations` trace category: added to the trace when `PERF_TRACE` runs
+  one, traced alone otherwise (a session that finds the browser already tracing
+  for someone else reports no animations). `reasons` names the bits of
+  Chromium's `compositeFailed` mask (`CompositorAnimations::FailureReason`, e.g.
+  `UnsupportedCSSProperty` for an animated `left`); a bit not in lightbringer's
+  table reads `bit N`. `nonCompositedCount` is the total when more than 20
+  failed.
+- `layers` — the current document's layer count at `finish()` and the
+  compositing reasons of up to 200 of its layers, most common first (`{ reason,
+  count }`, e.g. `WillChangeTransform`), from the `LayerTree` domain. It is read
+  once at the end: `LayerTree.enable` does not survive a cross-process
+  navigation and reports a tree only when a frame is drawn, so `finish()` turns
+  it on and takes a 1x1 screenshot to draw one.
+
+The summary prints them under `compositing`. Report-only: no budget, median
+or `regress`.
 
 ### Coverage & chunk-split analysis (`PERF_COV`)
 
@@ -955,7 +980,7 @@ logSummary(report);
 
 `SessionOptions`: `cpuRate`, `netProfile` (with an optional `packetLoss`),
 `cache` (`"cold"` / `"disabled"`), `trace` + `tracePath`, `cssStats`,
-`coverage`, `memGc`, `softNavigations`, `settleTimeoutMs`, `settle`, `installCollector`,
+`coverage`, `memGc`, `softNavigations`, `compositing`, `settleTimeoutMs`, `settle`, `installCollector`,
 `evaluateTimeoutMs`, `oopif` (count out-of-process iframes' network, default
 `true`), `awaitPaint` (below, default `true`), `excludeCurrentDocument` (above,
 default `false`). The fixture and CLI map the `PERF_*` env vars onto these
@@ -1044,7 +1069,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `--net slow-3g\|fast-3g\|4g` | network emulation |
 | `--net-loss PERCENT` | drop that percent of packets, (0, 100] |
 | `--cache cold\|warm\|disabled` | HTTP cache for each run; `warm` loads the scenario's `url` once before measuring (scenario only) |
-| `--mem` / `--soft-nav` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
+| `--mem` / `--soft-nav` / `--compositing` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
 | `--headed` | show the browser |
 
 ### Env flags (test-fixture mode)
@@ -1059,6 +1084,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `PERF_CACHE=cold\|disabled` | clear the HTTP cache at session start, or skip it for every request |
 | `PERF_MEM=1` | force GC at span boundaries (retained-only memory deltas) |
 | `PERF_SOFTNAV=1` | per-route vitals of soft navigations (adds web-vitals' listeners to the page) |
+| `PERF_COMPOSITING=1` | non-composited animations and the layer count with its compositing reasons |
 | `PERF_CSS=1` | per-selector SelectorStats in the trace (implies a trace) |
 | `PERF_COV=1` | record JS + CSS coverage across the scenario |
 | `PERF_ASSERT=1` | inline budget gate — fail the test in teardown on a single run |

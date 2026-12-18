@@ -68,6 +68,8 @@ export type EnvSessionOptions = SessionOptions & {
   memGc: boolean;
   /** PERF_SOFTNAV=1: report each soft navigation's vitals (see SessionOptions.softNavigations) */
   softNavigations: boolean;
+  /** PERF_COMPOSITING=1: report non-composited animations and the layer count (see SessionOptions.compositing) */
+  compositing: boolean;
   /** PERF_SETTLE_TIMEOUT (ms, default 5000) */
   settleTimeoutMs: number;
   /** PERF_ASSERT=1 fails the test inline on a budget violation */
@@ -92,6 +94,7 @@ export function sessionOptionsFromEnv(
     coverage: env.PERF_COV === "1",
     memGc: env.PERF_MEM === "1",
     softNavigations: env.PERF_SOFTNAV === "1",
+    compositing: env.PERF_COMPOSITING === "1",
     settleTimeoutMs: Number(env.PERF_SETTLE_TIMEOUT ?? String(DEFAULT_SETTLE_TIMEOUT_MS)),
     assert: env.PERF_ASSERT === "1",
   };
@@ -105,7 +108,16 @@ export function sessionOptionsFromEnv(
 export function toSessionOptions(
   o: Pick<
     EnvSessionOptions,
-    "cpuRate" | "netProfile" | "cache" | "cssStats" | "trace" | "coverage" | "memGc" | "softNavigations" | "settleTimeoutMs"
+    | "cpuRate"
+    | "netProfile"
+    | "cache"
+    | "cssStats"
+    | "trace"
+    | "coverage"
+    | "memGc"
+    | "softNavigations"
+    | "compositing"
+    | "settleTimeoutMs"
   >,
   tracePath: string,
 ): SessionOptions {
@@ -119,6 +131,7 @@ export function toSessionOptions(
     coverage: o.coverage,
     memGc: o.memGc,
     softNavigations: o.softNavigations,
+    compositing: o.compositing,
     settleTimeoutMs: o.settleTimeoutMs,
   };
 }
