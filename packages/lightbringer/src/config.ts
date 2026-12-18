@@ -66,6 +66,11 @@ export type EnvSessionOptions = SessionOptions & {
    * memory deltas reflect *retained* memory. Off by default: the GC adds wall time.
    */
   memGc: boolean;
+  /**
+   * PERF_HEAP=1 runs V8's sampling heap profiler across the session and reports
+   * which functions allocated what was still live at the end (after a forced GC).
+   */
+  heapProfile: boolean;
   /** PERF_SOFTNAV=1: report each soft navigation's vitals (see SessionOptions.softNavigations) */
   softNavigations: boolean;
   /** PERF_COMPOSITING=1: report non-composited animations and the layer count (see SessionOptions.compositing) */
@@ -93,6 +98,7 @@ export function sessionOptionsFromEnv(
     trace: env.PERF_TRACE === "1" || cssStats,
     coverage: env.PERF_COV === "1",
     memGc: env.PERF_MEM === "1",
+    heapProfile: env.PERF_HEAP === "1",
     softNavigations: env.PERF_SOFTNAV === "1",
     compositing: env.PERF_COMPOSITING === "1",
     settleTimeoutMs: Number(env.PERF_SETTLE_TIMEOUT ?? String(DEFAULT_SETTLE_TIMEOUT_MS)),
@@ -115,6 +121,7 @@ export function toSessionOptions(
     | "trace"
     | "coverage"
     | "memGc"
+    | "heapProfile"
     | "softNavigations"
     | "compositing"
     | "settleTimeoutMs"
@@ -130,6 +137,7 @@ export function toSessionOptions(
     tracePath,
     coverage: o.coverage,
     memGc: o.memGc,
+    heapProfile: o.heapProfile,
     softNavigations: o.softNavigations,
     compositing: o.compositing,
     settleTimeoutMs: o.settleTimeoutMs,

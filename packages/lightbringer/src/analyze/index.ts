@@ -43,6 +43,8 @@ export { buildNetworkFindings, peakOverlap, QUEUE_FINDING_MS, HTTP1_CONNECTIONS_
 export type { NetworkFindings, LowPriorityLcp, QueuedRequest, ServerTimeSplit, SpanWindow } from "./request-findings";
 
 export { auditNetwork, NETWORK_AUDIT_THRESHOLDS } from "./network-audit";
+export { summarizeHeapProfile } from "./heap-profile";
+export type { HeapProfileReport, HeapAllocator, SamplingHeapProfileNode } from "./heap-profile";
 export { buildWaterfall, toSpanWaterfall, WATERFALL_THRESHOLDS, SPAN_WATERFALL_PATH_MAX } from "./waterfall";
 export type {
   Waterfall,

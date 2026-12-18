@@ -15,6 +15,7 @@ describe("sessionOptionsFromEnv", () => {
       trace: false,
       coverage: false,
       memGc: false,
+      heapProfile: false,
       softNavigations: false,
       compositing: false,
       settleTimeoutMs: DEFAULT_SETTLE_TIMEOUT_MS,
@@ -33,6 +34,7 @@ describe("sessionOptionsFromEnv", () => {
       PERF_TRACE: "1",
       PERF_COV: "1",
       PERF_MEM: "1",
+      PERF_HEAP: "1",
       PERF_SOFTNAV: "1",
       PERF_COMPOSITING: "1",
       PERF_SETTLE_TIMEOUT: "1234",
@@ -46,6 +48,7 @@ describe("sessionOptionsFromEnv", () => {
     expect(o.cssStats).toBe(false);
     expect(o.coverage).toBe(true);
     expect(o.memGc).toBe(true);
+    expect(o.heapProfile).toBe(true);
     expect(o.softNavigations).toBe(true);
     expect(o.compositing).toBe(true);
     expect(o.settleTimeoutMs).toBe(1234);

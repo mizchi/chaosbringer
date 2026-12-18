@@ -113,6 +113,8 @@ export type {
   NetworkAudit,
   NavigationReport,
   BfcacheReason,
+  HeapProfileReport,
+  HeapAllocator,
   CompositingReport,
   NonCompositedAnimation,
   NetworkAdvice,

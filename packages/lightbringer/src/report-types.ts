@@ -14,6 +14,7 @@ import type {
 import type { NetworkFindings } from "./analyze/request-findings";
 import type { NetworkAudit } from "./analyze/network-audit";
 import type { NavigationReport } from "./analyze/navigation";
+import type { HeapProfileReport } from "./analyze/heap-profile";
 import type { CompositingReport } from "./analyze/compositing";
 
 // ---------------------------------------------------------------------------
@@ -190,6 +191,12 @@ export interface PerfReport {
    * one document was observed (the top-level `vitals` are the last one's).
    */
   documents?: DocumentReport[];
+  /**
+   * Which functions allocated what was still live at the end of the run (after
+   * a forced GC), from V8's sampling heap profiler. Only with `heapProfile`
+   * (PERF_HEAP=1, --heap). Report-only.
+   */
+  heapProfile?: HeapProfileReport;
   /**
    * Per-route web-vitals of the run's soft navigations (same-document route
    * changes the browser attributed to an interaction), in navigation order.

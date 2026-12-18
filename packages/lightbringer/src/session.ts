@@ -24,6 +24,10 @@ import {
   type CSSCoverageEntry,
 } from "./analyze/coverage";
 import type { NetReq } from "./analyze/network";
+import { summarizeHeapProfile, type HeapProfileReport, type SamplingHeapProfileNode } from "./analyze/heap-profile";
+
+/** V8's default: one sample per 32 KiB allocated on average. */
+const HEAP_SAMPLING_INTERVAL = 32768;
 import type {
   CssProfile,
   MediaReport,
@@ -56,6 +60,14 @@ export interface SessionOptions {
   coverage?: boolean;
   /** force a GC at span boundaries (retained-only memory deltas) */
   memGc?: boolean;
+  /**
+   * run V8's sampling heap profiler from start to finish and report, as
+   * `heapProfile`, which functions allocated what was still live at the end
+   * (after a forced GC). The page's target only: out-of-process iframes are not
+   * sampled. Sessions overlapping on one page share V8's one sampler, so a
+   * later one's profile also holds what was sampled since the earliest started.
+   */
+  heapProfile?: boolean;
   /**
    * report `softNavigations`, each soft navigation's vitals (default false).
    * It registers web-vitals' callbacks a second time in the page, which adds
@@ -147,9 +159,11 @@ const bindingUsers = new WeakMap<CDPSession, number>();
  * a session starting while one is open does not inject the collector a second
  * time, and only the page's last session to finish removes it, so a session
  * finishing earlier does not leave a concurrent one (whichever installed the
- * script) without a collector on the next document.
+ * script) without a collector on the next document. `heapUsers` counts the
+ * open sessions sampling the heap: V8 keeps one sampler per isolate, so every
+ * CDP session on the page shares it, and only the last of them stops it.
  */
-const pageSessions = new WeakMap<Page, { users: number; script?: Promise<unknown> }>();
+const pageSessions = new WeakMap<Page, { users: number; heapUsers: number; script?: Promise<unknown> }>();
 
 const collectorScriptCache = new Map<string, string>();
 
@@ -423,7 +437,7 @@ export async function startSession(
   // Counted before anything below can throw, and uncounted by release() if it
   // does: a count left behind would keep this client's binding (or this
   // page's init script) installed for good.
-  const shared = pageSessions.get(page) ?? { users: 0 };
+  const shared = pageSessions.get(page) ?? { users: 0, heapUsers: 0 };
   shared.users++;
   pageSessions.set(page, shared);
   if (opts.installCollector !== false && !shared.script)
@@ -487,6 +501,40 @@ export async function startSession(
       await raceTimeout(Promise.all(teardown), evaluator.timeoutMs, () => undefined);
   };
 
+  // Leaves the page's shared heap sampler, reading it first when asked. An
+  // earlier finisher reads with getSamplingProfile, which leaves the sampler
+  // running for the others: its stopSampling would make theirs fail. Bounded
+  // like the evaluator's reads: HeapProfiler commands are answered on the
+  // renderer's main thread, so a hung page never answers them. On a page whose
+  // reads already timed out, the last session's stop is sent without waiting,
+  // so the sampler still stops once the page recovers.
+  let sampling = false;
+  const leaveSampler = async (read: boolean): Promise<HeapProfileReport | undefined> => {
+    if (!sampling) return undefined;
+    sampling = false;
+    const last = --shared.heapUsers === 0;
+    if (!read && !last) return undefined;
+    const method = last ? "HeapProfiler.stopSampling" : "HeapProfiler.getSamplingProfile";
+    if (evaluator.stalled) {
+      void client.send(method).catch(() => {});
+      return undefined;
+    }
+    const take = async () => {
+      // Twice, as the span-boundary GC does: one leaves recently promoted
+      // objects. Only what survives is in the profile (the sampler drops
+      // collected objects).
+      if (read) {
+        await client.send("HeapProfiler.collectGarbage").catch(() => {});
+        await client.send("HeapProfiler.collectGarbage").catch(() => {});
+      }
+      return (await client.send(method).catch(() => undefined)) as
+        | { profile?: { head: SamplingHeapProfileNode } }
+        | undefined;
+    };
+    const sampled = await raceTimeout(take(), evaluator.timeoutMs, () => undefined);
+    return read && sampled?.profile ? summarizeHeapProfile(sampled.profile, HEAP_SAMPLING_INTERVAL) : undefined;
+  };
+
   // A broken / stale build typically throws; capture it so the report can warn.
   const pageErrors: string[] = [];
   page.on("pageerror", (e) => pageErrors.push(String(e)));
@@ -521,6 +569,12 @@ export async function startSession(
     for (const p of early) accumulator.add(p);
 
     await client.send("Performance.enable");
+    if (opts.heapProfile) {
+      await client.send("HeapProfiler.enable");
+      await client.send("HeapProfiler.startSampling", { samplingInterval: HEAP_SAMPLING_INTERVAL });
+      sampling = true;
+      shared.heapUsers++;
+    }
     const emulation = targetEmulation({ cpuRate, netProfile: opts.netProfile ?? null, cache: opts.cache ?? null });
     const network = await startNetworkCapture(client, {
       childTargets: opts.oopif !== false,
@@ -559,6 +613,7 @@ export async function startSession(
   };
   const { network, finishTrace, finishAnimationTrace, controller } = await setUp().catch(async (e: unknown) => {
     client.off("Runtime.bindingCalled", onBinding);
+    await leaveSampler(false);
     await release();
     throw e;
   });
@@ -616,6 +671,8 @@ export async function startSession(
       () => undefined,
     );
 
+    const heapProfile = await leaveSampler(true);
+
     const url = page.url();
     // The answers read for the waterfall's data-flow check land on their
     // requests a CDP round trip after loadingFinished.
@@ -651,6 +708,7 @@ export async function startSession(
     )
       report.media = media;
     if (coverage) report.coverage = coverage;
+    if (heapProfile) report.heapProfile = heapProfile;
     if (opts.compositing) {
       const compositing = buildCompositing(animationEvents, layerStats);
       if (compositing) report.compositing = compositing;
