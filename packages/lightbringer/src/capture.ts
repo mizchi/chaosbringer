@@ -7,6 +7,7 @@ import {
   type CdpInitiator,
 } from "./analyze/network";
 import { parseServerTiming, type CdpResourceTiming } from "./analyze/request-detail";
+import { jsonValueHashes } from "./analyze/waterfall";
 import type { TraceEvent } from "./analyze/render";
 import {
   cdpEndpoint,
@@ -267,6 +268,11 @@ export class NetworkRecorder {
     return true;
   }
 
+  /** The request a CDP event's requestId names in `scope`. */
+  lookup(scope: string, requestId: string): NetReq | undefined {
+    return this.find(scope, requestId);
+  }
+
   private find(scope: string, requestId: string): NetReq | undefined {
     return this.reqs.get(key(scope, requestId)) ?? this.documents.get(requestId);
   }
@@ -322,6 +328,8 @@ export interface NetworkCapture {
   requests(): NetReq[];
   /** stop listening, and leave the child targets (see startNetworkCapture) */
   stop(): Promise<void>;
+  /** resolves once every answer read so far (`responseValues`) is in */
+  settled(): Promise<void>;
 }
 
 export interface NetworkCaptureOptions {
@@ -336,6 +344,24 @@ export interface NetworkCaptureOptions {
    * runs — for the session to apply the same emulation it applies to the page.
    */
   onChild?: (child: ChildTarget) => Promise<void>;
+  /**
+   * Read each small JSON answer to a Fetch / XHR (`Network.getResponseBody`)
+   * and keep the hashes of its values (`NetReq.responseValueHashes`), for
+   * the waterfall's data-flow check. Default true.
+   */
+  responseValues?: boolean;
+}
+
+/** Answers bigger than this on the wire (bytes) are not read for their values. */
+export const RESPONSE_VALUES_MAX_BYTES = 64 * 1024;
+
+/** Whether a finished request's answer is read for `responseValueHashes`. */
+function readsValues(r: NetReq): boolean {
+  return (
+    (r.type === "Fetch" || r.type === "XHR") &&
+    /json/i.test(r.mimeType ?? "") &&
+    (r.encoded ?? 0) <= RESPONSE_VALUES_MAX_BYTES
+  );
 }
 
 export async function startNetworkCapture(
@@ -345,9 +371,29 @@ export async function startNetworkCapture(
   const recorder = new NetworkRecorder();
   const page = cdpEndpoint(client);
   const offs: Array<() => void> = [];
+  const reading = new Set<Promise<void>>();
+  // Read after loadingFinished: the body is complete, and the event names
+  // the size the read is gated on.
+  const readValues = (source: CdpEndpoint, scope: string, p: unknown) => {
+    const requestId = (p as { requestId: string }).requestId;
+    const r = recorder.lookup(scope, requestId);
+    if (!r || !readsValues(r)) return;
+    const read = (source.send("Network.getResponseBody", { requestId }) as Promise<{ body: string; base64Encoded: boolean }>)
+      .then(({ body, base64Encoded }) => {
+        const hashes = base64Encoded ? undefined : jsonValueHashes(body);
+        if (hashes) r.responseValueHashes = hashes;
+      })
+      // evicted from the buffer, a target gone: the answer stays unread
+      .catch(() => {})
+      .finally(() => reading.delete(read));
+    reading.add(read);
+  };
   const listen = (source: CdpEndpoint, scope: string) => {
     for (const ev of NETWORK_EVENTS) {
-      const fn = (p: unknown) => recorder.handle(scope, ev, p);
+      const fn = (p: unknown) => {
+        recorder.handle(scope, ev, p);
+        if (ev === "Network.loadingFinished" && opts.responseValues !== false) readValues(source, scope, p);
+      };
       source.on(ev, fn);
       offs.push(() => source.off(ev, fn));
     }
@@ -385,6 +431,9 @@ export async function startNetworkCapture(
   let stopped = false;
   return {
     requests: () => recorder.requests(),
+    async settled() {
+      await Promise.all(reading);
+    },
     async stop() {
       if (stopped) return;
       stopped = true;

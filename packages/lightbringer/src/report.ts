@@ -357,6 +357,21 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
       const top = s.network.byInitiator.slice(0, 3).map((it) => `${it.frame} (${it.requestCount})`).join("  ");
       lines.push(`      ${p.dim("↳ from")} ${p.cyan(top)}`);
     }
+    // The chain the step's requests waited through, only when something
+    // would shorten it: the path alone repeats what `waves` says.
+    const wf = s.network.waterfall;
+    if (wf && wf.advice.length > 0) {
+      lines.push(`      ${p.dim("↳ chain")}  depth=${wf.depth}  critical=${wf.criticalMs}ms`);
+      for (const n of wf.path) {
+        const end = round(n.startOffsetMs + n.durationMs);
+        const site = n.site ? `  ${p.dim(n.site)}` : "";
+        lines.push(`          ${(n.edge ?? "-").padEnd(7)} ${shortenUrl(n.url)}  ${n.startOffsetMs}→${n.unfinished ? "?" : end}ms${site}`);
+      }
+      for (const a of wf.advice) {
+        const site = a.site ? `  ${p.cyan(a.site)}` : "";
+        lines.push(`        ${p.yellow("⇢")} ${a.kind}  −${a.estimatedMs}ms (est.)  ${a.urls.length} reqs${site}`);
+      }
+    }
 
     // cpu — dimmed when the main thread was never blocked.
     const cpuQuiet =

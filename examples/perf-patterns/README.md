@@ -288,6 +288,21 @@ module, `other` for a redirect) tells them apart.
 Shapes E and F cost a round trip each, as A to D do, but `waves` does not
 count them: measure them by time (`network.settledMs`, LCP).
 
+lightbringer's waterfall graph (`network.waterfall`) links each request to
+the one it waited for and proposes a change by shape: A `parallelize`, or
+`serial-chain` with `dependent` when a later URL carries an earlier
+answer's value; B `batch`; C and D `preload`, and D in a click
+`start-with-import`. `pnpm waterfall-eval` crawls both variants of every
+pattern and compares the advice with this table and the estimated saving
+with the measured slow-to-fixed drop. On 2026-12-18, one run per variant:
+12 of the 13 patterns of A to D got their shape's advice
+(`eager-heavy-bundle`'s cost is its bytes; its chain takes about 1 ms
+here), no fixed variant but `http1-queue-critical`'s (its data fetch
+after the bundle) got advice, and the estimates were within 13% of the
+measured drop (median of the 10 patterns whose fix saves time; the replay
+leaves out connection queueing, so `unbundled-modules` reads 58 ms
+against 500 ms).
+
 ## Layout
 
 | File | What it is |

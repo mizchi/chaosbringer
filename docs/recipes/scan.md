@@ -28,7 +28,8 @@ chaosbringer scan --url https://staging.example.com --max-pages 30 \
    4xx/5xx, uncaught exceptions, unhandled rejections and console errors.
    The **slow spots** come from it too: Web Vitals, main-thread blocking,
    slow interactions, forced layouts, style recalculation, DOM size,
-   request fan-out, waterfalls, heavy pages, images and compression, memory
+   request fan-out, waterfalls and the chains that would shorten them
+   ([Request chains](#request-chains)), heavy pages, images and compression, memory
    that climbs, unused JS, and how the network delivered each response
    ([Network advice](#network-advice)). It settles adaptively, so a page
    that never goes quiet (polling, a rAF loop, long tasks less than 100 ms
@@ -205,6 +206,30 @@ ms; for `weak-cache-policy` and `uncompressed-response`, the bytes. The
 cost is what this crawl measured from this machine: a preconnect or a
 server wait reads larger from far away, and a dev server on localhost sends
 `no-cache` and no compression by design.
+
+## Request chains
+
+Each step's requests also become a dependency graph in lightbringer
+(`network.waterfall`, see its README's
+[Request chains](../../packages/lightbringer/README.md#request-chains-networkwaterfall)):
+which request each one waited for, the chain the step's last request
+finished at the end of, and what would shorten that chain. scan reports the
+change that saves the most on each step as `shortenable-chain`, warn from
+100 ms, high from 300 ms:
+
+| advice | the chain | suggests |
+|---|---|---|
+| `parallelize` | one script awaits a response before each next request, and no later URL carries a value from an earlier answer | send them together (`Promise.all`) |
+| `serial-chain` | the same, but a later URL carries a value only an earlier answer had (`dependent`), or the answers were not read | one server endpoint that walks the chain |
+| `batch` | one response, then several requests from one line (a list, then its items) | fetch the items with the list |
+| `preload` | files found only once another file arrived (`@import`, a font in a stylesheet, a module import, a fetch in a script loaded late) | name them in the HTML (`preload`, `modulepreload`) |
+| `start-with-import` | in a step, a request sent only once a script the step loaded arrived | start it beside the `import()` |
+
+The evidence line gives the advice, the code to change (`function  file:line`)
+and how much sooner the step's requests would have finished: the crawl's
+requests replayed with that chain changed, each keeping its measured
+duration. That leaves connection queueing out, so the saving reads low on
+an HTTP/1.1 origin that queued them.
 
 ## Reading the report
 
