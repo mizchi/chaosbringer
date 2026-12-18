@@ -113,6 +113,8 @@ export type {
   BfcacheReason,
   HeapProfileReport,
   HeapAllocator,
+  CompositingReport,
+  NonCompositedAnimation,
   NetworkAdvice,
   NetworkAdviceKind,
   OriginStat,

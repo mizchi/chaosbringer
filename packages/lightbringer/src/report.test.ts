@@ -491,6 +491,22 @@ describe("logSummary's live heap", () => {
   });
 });
 
+describe("logSummary's compositing", () => {
+  it("prints non-composited animations and the layer count", () => {
+    const report = buildReport("t", "http://x.test/", entriesWithLcp("http://x.test/hero.jpg"), [rawSpan], oldShapeReqs());
+    report.compositing = {
+      nonCompositedAnimations: [{ name: "slideLeft", node: "DIV id='A'", unsupportedProperties: ["left"], reasons: ["UnsupportedCSSProperty"] }],
+      nonCompositedCount: 23,
+      layers: { count: 35, reasons: [{ reason: "WillChangeTransform", count: 30 }, { reason: "Viewport", count: 1 }] },
+    };
+    const out = summaryOf(report);
+    expect(out).toContain("  compositing");
+    expect(out).toContain("    non-composited animation slideLeft on DIV id='A': left (UnsupportedCSSProperty)");
+    expect(out).toContain("    (+22 more non-composited animations)");
+    expect(out).toContain("    layers 35: WillChangeTransform 30, Viewport 1");
+  });
+});
+
 describe("buildReport's navigation", () => {
   const NO = -1;
   const navTiming = { requestTime: 0.003, proxyStart: NO, proxyEnd: NO, dnsStart: 1, dnsEnd: 11, connectStart: 11, connectEnd: 41, sslStart: 21, sslEnd: 41, sendStart: 41.5, sendEnd: 42, receiveHeadersStart: 92, receiveHeadersEnd: 93 };

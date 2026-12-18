@@ -45,6 +45,8 @@ export type { NetworkFindings, LowPriorityLcp, QueuedRequest, ServerTimeSplit, S
 export { auditNetwork, NETWORK_AUDIT_THRESHOLDS } from "./network-audit";
 export { summarizeHeapProfile } from "./heap-profile";
 export type { HeapProfileReport, HeapAllocator, SamplingHeapProfileNode } from "./heap-profile";
+export { buildCompositing, compositeFailureReasons } from "./compositing";
+export type { CompositingReport, NonCompositedAnimation, LayerStats } from "./compositing";
 export type { NetworkAudit, NetworkAdvice, NetworkAdviceKind, OriginStat } from "./network-audit";
 
 export { diffMetrics, buildTraceRender, buildSpanCpu } from "./render";
