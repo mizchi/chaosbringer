@@ -704,7 +704,9 @@ function is defined, 1-based; an unnamed function is `(anonymous)`, V8's own
 frames keep names such as `(V8 API)`). The summary prints the top 5 under
 `live heap at end`. It is far cheaper than a heap snapshot, but sampled (a small
 total is an estimate) and per run, not per step; the page's target only
-(out-of-process iframes are not sampled). Report-only: no budget, median or
+(out-of-process iframes are not sampled). Sessions overlapping on one page
+share V8's one sampler: each reports what was live at its own `finish()`,
+sampled since the earliest of them started. Report-only: no budget, median or
 `regress`. CDP's `Memory.prepareForLeakDetection` /
 `getDOMCountersForLeakDetection` are not used: in Chromium 159 (headless shell
 and the full build) the first fails with "Failed to run leak detection" and the

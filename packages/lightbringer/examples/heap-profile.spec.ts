@@ -49,3 +49,19 @@ test("a session without heapProfile reports none", async ({ page }) => {
   const { report } = await session.finish("no-heap");
   expect(report).not.toHaveProperty("heapProfile");
 });
+
+test("two overlapping sessions on one page both report the live heap", async ({ page }) => {
+  await page.route(`${ORIGIN}/**`, (route) =>
+    route.request().url().endsWith("/app.js")
+      ? route.fulfill({ contentType: "text/javascript", body: APP })
+      : route.fulfill({ contentType: "text/html", body: PAGE }),
+  );
+  const a = await startSession(page, await page.context().newCDPSession(page), { heapProfile: true });
+  const b = await startSession(page, await page.context().newCDPSession(page), { heapProfile: true });
+  await page.goto(`${ORIGIN}/`);
+  await b.controller.measure("allocate", () => page.locator("#b").click());
+  const ra = await a.finish("a");
+  const rb = await b.finish("b");
+  for (const { report } of [ra, rb])
+    expect(report.heapProfile?.top.find((t) => t.function === "leakyAllocator")?.selfKB).toBeGreaterThan(1024);
+});

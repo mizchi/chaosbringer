@@ -159,6 +159,59 @@ describe("startSession heap sampling", () => {
     });
   });
 
+  // V8 keeps one sampler per isolate, whichever CDP session started it.
+  function isolateClient(isolate: { sampling: boolean }, override: Record<string, () => Promise<unknown>> = {}) {
+    const fake = fakeClient();
+    type Send = (method: string, params?: { name?: string }) => Promise<unknown>;
+    const raw = fake.client as unknown as { send: Send };
+    const send = raw.send.bind(raw);
+    raw.send = async (method, params) => {
+      const o = override[method];
+      if (o) return (fake.log.push(method), o());
+      if (method === "HeapProfiler.startSampling") isolate.sampling = true;
+      if (method === "HeapProfiler.stopSampling" || method === "HeapProfiler.getSamplingProfile") {
+        fake.log.push(method);
+        if (!isolate.sampling) throw new Error("V8 sampling heap profiler was not started.");
+        if (method === "HeapProfiler.stopSampling") isolate.sampling = false;
+        return { profile };
+      }
+      return send(method, params);
+    };
+    return fake;
+  }
+
+  it("stops the sampler it started when a later setup step fails", async () => {
+    const isolate = { sampling: false };
+    const { client } = isolateClient(isolate, {
+      "Network.clearBrowserCache": () => Promise.reject(new Error("boom")),
+    });
+    await expect(startSession(page(), client, { ...opts, heapProfile: true, cache: "cold" })).rejects.toThrow("boom");
+    expect(isolate.sampling).toBe(false);
+  });
+
+  it("returns from finish() without a profile when the heap profiler stops answering", async () => {
+    const { client, log } = isolateClient({ sampling: false }, {
+      "HeapProfiler.collectGarbage": () => new Promise(() => {}),
+    });
+    const s = await startSession(page(), client, { ...opts, heapProfile: true, evaluateTimeoutMs: 50 });
+    const { report } = await s.finish("hung");
+    expect(report).not.toHaveProperty("heapProfile");
+    expect(log).toContain("HeapProfiler.collectGarbage");
+  });
+
+  it("gives each of two overlapping sessions on one page its profile, and stops the sampler with the last", async () => {
+    const isolate = { sampling: false };
+    const p = page();
+    const a = await startSession(p, isolateClient(isolate).client, { ...opts, heapProfile: true });
+    const b = await startSession(p, isolateClient(isolate).client, { ...opts, heapProfile: true });
+    const ra = await a.finish("a");
+    expect(isolate.sampling).toBe(true);
+    const rb = await b.finish("b");
+    expect(ra.report.heapProfile?.totalKB).toBe(64);
+    expect(rb.report.heapProfile?.totalKB).toBe(64);
+    expect(isolate.sampling).toBe(false);
+  });
+
   it("does not touch the heap profiler unless asked", async () => {
     const { client, log } = fakeClient();
     const s = await startSession(page(), client, opts);
