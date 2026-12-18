@@ -43,6 +43,15 @@ export { buildNetworkFindings, peakOverlap, QUEUE_FINDING_MS, HTTP1_CONNECTIONS_
 export type { NetworkFindings, LowPriorityLcp, QueuedRequest, ServerTimeSplit, SpanWindow } from "./request-findings";
 
 export { auditNetwork, NETWORK_AUDIT_THRESHOLDS } from "./network-audit";
+export { buildWaterfall, toSpanWaterfall, WATERFALL_THRESHOLDS, SPAN_WATERFALL_PATH_MAX } from "./waterfall";
+export type {
+  Waterfall,
+  WaterfallNode,
+  WaterfallEdge,
+  WaterfallAdvice,
+  WaterfallAdviceKind,
+  SpanWaterfall,
+} from "./waterfall";
 export { buildCompositing, compositeFailureReasons } from "./compositing";
 export type { CompositingReport, NonCompositedAnimation, LayerStats } from "./compositing";
 export type { NetworkAudit, NetworkAdvice, NetworkAdviceKind, OriginStat } from "./network-audit";

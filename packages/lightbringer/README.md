@@ -426,10 +426,74 @@ and is marked `unfinished`, and a failed one reads `kb` 0 and is marked
 | `Cache-Control`, `Expires`, `ETag` / `Last-Modified` | `responseReceived` `response.headers` | `networkAudit` (`cache-policy`) | header not sent, or replayed from cache |
 | `Content-Encoding` | `responseReceived` `response.headers` | `networkAudit` (`compression`) | header not sent, or replayed from cache |
 | first-hop URL, redirect hops and time | `requestWillBeSent` `redirectResponse` | `networkAudit` (`redirect`) | not redirected; an HSTS upgrade is not a hop |
+| hashes of the answer's values (a Fetch / XHR answered with JSON, 64 KB or less on the wire) | `Network.getResponseBody` after `loadingFinished` | `network.waterfall` advice (`parallelize` / `serial-chain`, `dependent`); the hashes and values are never in the report | another type or size, not JSON, the body was evicted, or `responseValues: false` |
 
 Third-party classification (`thirdParty`) and the per-origin stats are
 derived from the URL; request bodies, cookies and request headers are not
-recorded.
+recorded, and of response bodies only the hashes above are kept.
+
+### Request chains (`network.waterfall`)
+
+`waves` says a step was serial, not which request waited for which. Each
+span's `network.waterfall` links every request the span started (polled ones
+left out) to the request it waited for, from its CDP initiator and timing:
+
+- `parser`: the parent's document, stylesheet or module named it
+  (`<script src>`, `@import`, a font in `@font-face`, a static `import`).
+- `script`: code the parent delivered issued it (the parent's URL is the
+  issuing stack frame's).
+- `await`: the same script sent it within 50 ms of the parent fetch's end,
+  so the code awaited that answer first. This one is inferred from timing.
+
+It keeps the critical path (the chain the span's last request finished at
+the end of, up to 15 requests, `depth` counting them all) and `advice`, the
+changes that would shorten it, biggest saving first:
+
+| kind | the chain | change |
+|---|---|---|
+| `parallelize` | one script awaits each answer before the next request, in a loop, or on separate lines with no later URL carrying an earlier answer's value | send them together (`Promise.all`) |
+| `serial-chain` | awaits on separate lines where a later URL carries a value only an earlier answer had (`dependent: true`), or whose answers were not read | one server endpoint that walks the chain; or send them together if they are independent |
+| `batch` | one response, then several requests from one line | one request for the items |
+| `preload` | files found only after another subresource arrived, and their siblings found the same way | `<link rel="preload">` / `modulepreload` in the HTML |
+| `start-with-import` | in a step with no document, requests sent only after a script the step loaded arrived | start them beside the `import()` |
+
+`estimatedMs` replays the span's requests with the chain changed: each
+keeps its measured duration and its gap after its parent, and the changed
+ones are re-parented. Connection queueing is not modelled, so a chain that
+queued on HTTP/1.1 reads a smaller saving than its fix gives. A `batch` of
+3 or more requests is kept even under 10 ms, since what it saves is
+requests; other advice under 10 ms is dropped. A request answered 204 or
+sent as a ping is a report to the server, not something to preload.
+
+To tell a dependent chain apart, the recorder reads each small JSON answer
+to a Fetch / XHR and keeps hashes of its string and number values
+(`responseValueHashes` on the record, never in the report). A later
+request depends on an earlier answer when its path or query carries one of
+those values and no earlier URL of the chain did (`/api/session?tenant=acme`
+after `/api/config` answered `acme`, not `/api/orders?user=me` after
+`/api/user?id=me`). `SessionOptions.responseValues: false` reads no body;
+chains over separate lines are then `serial-chain`.
+
+The summary prints the path and the advice under the step's `net` line
+when there is advice:
+
+```
+      ↳ chain  depth=5  critical=345.8ms
+          -       /loop  2.7→6.3ms
+          script  /api/profile  10.5→94.2ms  load  /loop:2
+          await   /api/settings  94.6→178.2ms  load  /loop:2
+          await   /api/notifications  178.5→262.1ms  load  /loop:2
+          await   /api/stats  263.3→348.5ms  load  /loop:2
+        ⇢ parallelize  −252.8ms (est.)  4 reqs  load  /loop:2
+```
+
+On the waterfall-shaped patterns of `examples/perf-patterns`
+(`pnpm waterfall-eval` there), 12 of 13 slow variants get the advice their
+shape calls for, one fixed variant gets advice (`http1-queue-critical`'s
+data fetch after its bundle, which a preload does shorten), and the
+estimates are within 13% of the measured slow-to-fixed drop (median over
+the 10 patterns whose fix saves time rather than requests or queueing).
+Report-only: no budget, median or `regress`.
 
 ## CLI (no install, no spec)
 

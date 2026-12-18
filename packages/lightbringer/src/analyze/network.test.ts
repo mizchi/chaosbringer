@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildSpanNetwork, countWaves, isThirdParty, registrableDomain, unionLength, type NetReq } from "./network";
+import {
+  buildSpanNetwork,
+  countWaves,
+  isThirdParty,
+  registrableDomain,
+  summarizeInitiator,
+  unionLength,
+  type NetReq,
+} from "./network";
 
 describe("registrableDomain", () => {
   it("collapses subdomains to eTLD+1", () => {
@@ -702,5 +710,71 @@ describe("buildSpanNetwork: a poll's requests repeat one by one", () => {
         expect(net.foregroundWaves).toBeUndefined();
       }
     }
+  });
+});
+
+describe("summarizeInitiator", () => {
+  it("keeps the issuing frame's script, 1-based line, function and async parent", () => {
+    expect(
+      summarizeInitiator({
+        type: "script",
+        stack: {
+          callFrames: [{ functionName: "load", url: "https://a.test/app.js", lineNumber: 1 }],
+          parent: { description: "await" },
+        },
+      }),
+    ).toEqual({ type: "script", frame: "load  /app.js:2", url: "https://a.test/app.js", line: 2, fn: "load", async: "await" });
+  });
+  it("keeps the document or stylesheet that named a parser-found request", () => {
+    expect(summarizeInitiator({ type: "parser", url: "https://a.test/a.css" })).toEqual({
+      type: "parser",
+      frame: "/a.css",
+      url: "https://a.test/a.css",
+    });
+  });
+});
+
+describe("buildSpanNetwork waterfall", () => {
+  const T = 1_700_000_000_000;
+  const at = (path: string, type: string, start: number, end: number, initiator?: NetReq["initiator"]): NetReq => ({
+    url: `https://a.test${path}`,
+    type,
+    startMono: start / 1000,
+    startEpochMs: T + start,
+    endEpochMs: T + end,
+    ...(initiator ? { initiator } : {}),
+  });
+  const load = (line: number) => ({ type: "script", url: "https://a.test/", line, fn: "load" });
+
+  it("carries the critical path, from the span start, and the advice for a serial loop", () => {
+    const reqs = [
+      at("/", "Document", 10, 11, { type: "other" }),
+      at("/api/a", "Fetch", 14, 97, load(2)),
+      at("/api/b", "Fetch", 97, 180, load(2)),
+      at("/api/c", "Fetch", 180, 263, load(2)),
+    ];
+    const n = buildSpanNetwork({ startEpochMs: T, endEpochMs: T + 300 }, reqs, "a.test");
+    expect(n.waterfall?.depth).toBe(4);
+    expect(n.waterfall?.criticalMs).toBe(253);
+    expect(n.waterfall?.path.map((p) => [p.url, p.edge, p.startOffsetMs])).toEqual([
+      ["https://a.test/", undefined, 10],
+      ["https://a.test/api/a", "script", 14],
+      ["https://a.test/api/b", "await", 97],
+      ["https://a.test/api/c", "await", 180],
+    ]);
+    expect(n.waterfall?.advice).toEqual([
+      {
+        kind: "parallelize",
+        urls: ["https://a.test/api/a", "https://a.test/api/b", "https://a.test/api/c"],
+        site: "load  /:2",
+        estimatedMs: 166,
+      },
+    ]);
+  });
+
+  it("leaves the waterfall out when nothing waited for anything", () => {
+    const reqs = [at("/api/a", "Fetch", 5, 50, load(1)), at("/api/b", "Fetch", 5, 60, load(1))];
+    const n = buildSpanNetwork({ startEpochMs: T, endEpochMs: T + 100 }, reqs, "a.test");
+    expect(n.waterfall).toBeUndefined();
   });
 });

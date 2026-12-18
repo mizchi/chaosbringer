@@ -7,7 +7,8 @@
     "test": "vp test run",
     "report": "tsx scripts/report.ts",
     "typecheck": "tsc --noEmit",
-    "scan-check": "tsx scripts/scan-check.ts"
+    "scan-check": "tsx scripts/scan-check.ts",
+    "waterfall-eval": "tsx scripts/waterfall-eval.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
