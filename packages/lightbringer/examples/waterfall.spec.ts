@@ -143,7 +143,7 @@ test("the same requests sent together: no waterfall to report", async () => {
 
 test("a chain whose links need the answer before: a serial chain over its lines", async () => {
   const wf = (await waterfallOf("/chain"))!;
-  expect(wf.advice.map((a) => [a.kind, a.site])).toEqual([["serial-chain", "load  /chain:3-5"]]);
+  expect(wf.advice.map((a) => [a.kind, a.site, a.dependent])).toEqual([["serial-chain", "load  /chain:3-5", true]]);
 });
 
 test("a list then its items: batch the items", async () => {

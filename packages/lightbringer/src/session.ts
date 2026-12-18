@@ -597,6 +597,9 @@ export async function startSession(
     );
 
     const url = page.url();
+    // The answers read for the waterfall's data-flow check land on their
+    // requests a CDP round trip after loadingFinished.
+    await network.settled();
     const reqs = finishNetwork();
     // Leave the OOPIF targets: a page that outlives the session (CDP attach)
     // must not keep its new iframes waiting on a client that stopped reading.

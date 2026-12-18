@@ -555,3 +555,67 @@ describe("readLayers", () => {
     expect(await readLayers(client)).toBeUndefined();
   });
 });
+
+describe("startNetworkCapture: answers' values", () => {
+  const fakeClient = (bodies: Record<string, string>) => {
+    const listeners = new Map<string, Set<(p: unknown) => void>>();
+    const asked: string[] = [];
+    return {
+      asked,
+      emit: (ev: string, p: unknown) => listeners.get(ev)?.forEach((fn) => fn(p)),
+      on: (ev: string, fn: (p: unknown) => void) => {
+        (listeners.get(ev) ?? listeners.set(ev, new Set()).get(ev)!).add(fn);
+      },
+      off: (ev: string, fn: (p: unknown) => void) => {
+        listeners.get(ev)?.delete(fn);
+      },
+      send: async (method: string, params?: { requestId?: string }) => {
+        if (method !== "Network.getResponseBody") return {};
+        asked.push(params!.requestId!);
+        return { body: bodies[params!.requestId!] ?? "", base64Encoded: false };
+      },
+    };
+  };
+  const answer = (id: string, url: string, mimeType: string) => ({
+    ...received(id, { url, mimeType }),
+    type: "Fetch",
+  });
+
+  it("keeps the hashes of a small JSON fetch answer's values, not the values", async () => {
+    const client = fakeClient({ "1": JSON.stringify({ tenant: "acme", n: 42 }) });
+    const cap = await startNetworkCapture(client as unknown as CDPSession, { childTargets: false });
+    client.emit("Network.requestWillBeSent", sent("1", "http://a.test/api/config", 0, "Fetch"));
+    client.emit("Network.responseReceived", answer("1", "http://a.test/api/config", "application/json"));
+    client.emit("Network.loadingFinished", finished("1", 50, 200));
+    await cap.settled();
+    const r = cap.requests()[0]!;
+    expect(r.responseValueHashes).toHaveLength(2);
+    expect(JSON.stringify(r)).not.toContain("acme");
+  });
+
+  it("does not read images, big answers or non-fetch requests", async () => {
+    const client = fakeClient({});
+    const cap = await startNetworkCapture(client as unknown as CDPSession, { childTargets: false });
+    client.emit("Network.requestWillBeSent", sent("1", "http://a.test/i.png", 0, "Fetch"));
+    client.emit("Network.responseReceived", answer("1", "http://a.test/i.png", "image/png"));
+    client.emit("Network.loadingFinished", finished("1", 50, 200));
+    client.emit("Network.requestWillBeSent", sent("2", "http://a.test/api/big", 0, "Fetch"));
+    client.emit("Network.responseReceived", answer("2", "http://a.test/api/big", "application/json"));
+    client.emit("Network.loadingFinished", finished("2", 50, 10_000_000));
+    client.emit("Network.requestWillBeSent", sent("3", "http://a.test/app.js", 0, "Script"));
+    client.emit("Network.responseReceived", { ...answer("3", "http://a.test/app.js", "application/json"), type: "Script" });
+    client.emit("Network.loadingFinished", finished("3", 50, 200));
+    await cap.settled();
+    expect(client.asked).toEqual([]);
+  });
+
+  it("reads nothing with responseValues off", async () => {
+    const client = fakeClient({ "1": "{}" });
+    const cap = await startNetworkCapture(client as unknown as CDPSession, { childTargets: false, responseValues: false });
+    client.emit("Network.requestWillBeSent", sent("1", "http://a.test/api", 0, "Fetch"));
+    client.emit("Network.responseReceived", answer("1", "http://a.test/api", "application/json"));
+    client.emit("Network.loadingFinished", finished("1", 50, 20));
+    await cap.settled();
+    expect(client.asked).toEqual([]);
+  });
+});

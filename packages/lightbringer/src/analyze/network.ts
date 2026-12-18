@@ -222,6 +222,13 @@ export interface NetReq {
   /** The response's MIME type (CDP `Response.mimeType`); "" when the server sent none. */
   mimeType?: string;
   initiator?: Initiator;
+  /**
+   * Hashes of the string and number values in a small JSON answer to a
+   * Fetch / XHR (analyze/waterfall `jsonValueHashes`): the waterfall checks
+   * whether a later request's URL carries one. The values are not kept.
+   * Absent when the answer was not read (not JSON, too big, not a fetch).
+   */
+  responseValueHashes?: number[];
   /** served from disk / memory / prefetch / service-worker cache (no network fetch) */
   fromCache?: boolean;
   /** CDP Response.timing of the last hop, raw; phases are derived at report time (request-detail) */

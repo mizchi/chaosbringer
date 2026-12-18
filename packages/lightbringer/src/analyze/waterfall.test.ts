@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Initiator, NetReq } from "./network";
-import { buildWaterfall } from "./waterfall";
+import { buildWaterfall, valueHashes } from "./waterfall";
 
 // Timings and initiators recorded from Chromium (CDP, no async stacks) on the
 // six waterfall shapes; see the shapes table in examples/perf-patterns.
@@ -96,6 +96,16 @@ describe("buildWaterfall: awaited fetches", () => {
     });
   });
 
+  it("proposes batching many items even when they are quick: the saving is in requests", () => {
+    const reqs = [
+      doc("/fast"),
+      req("/api/list", "Fetch", 4, 6, script("/fast", 2, "load")),
+      ...[1, 2, 3].map((id) => req(`/api/item/${id}`, "Fetch", 6, 9, script("/fast", 3, "(anonymous)"))),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice.map((a) => [a.kind, a.urls.length, a.estimatedMs])).toEqual([["batch", 3, 3]]);
+  });
+
   it("does not link a request to one that ended just before it in another script", () => {
     const reqs = [
       doc("/x"),
@@ -152,10 +162,71 @@ describe("buildWaterfall: resources found by other resources", () => {
     expect(g.advice[0].estimatedMs).toBe(86);
   });
 
+  it("does not propose preloading a report the page sends (no answer body)", () => {
+    const reqs = [
+      doc("/a"),
+      req("/analytics.js", "Script", 3, 210, parser("/a", 1)),
+      { ...req("/collect?e=pageview", "Fetch", 213, 416, script("/analytics.js", 1, "(anonymous)")), status: 204 },
+      req("/ping", "Ping", 213, 300, script("/analytics.js", 2, "(anonymous)")),
+    ];
+    expect(buildWaterfall(reqs).advice).toEqual([]);
+  });
+
   it("keeps a request with no response in the graph without inventing its end", () => {
     const reqs = [doc("/p"), req("/api/hang", "Fetch", 4, undefined, script("/p", 1, "go"))];
     const g = buildWaterfall(reqs);
     expect(g.nodes[1]).toMatchObject({ url: u("/api/hang"), unfinished: true });
     expect(g.criticalMs).toBe(4);
+  });
+});
+
+describe("buildWaterfall: data flow between awaited requests", () => {
+  it("calls a chain dependent when a later URL carries a value only the earlier answer had", () => {
+    const reqs = [
+      doc("/chain"),
+      { ...req("/api/config", "Fetch", 4, 86, script("/chain", 2, "load")), responseValueHashes: valueHashes(["acme"]) },
+      { ...req("/api/session?tenant=acme", "Fetch", 86, 168, script("/chain", 3, "load")), responseValueHashes: valueHashes(["t-1"]) },
+      req("/api/dashboard?token=t-1", "Fetch", 169, 251, script("/chain", 4, "load")),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice.map((a) => [a.kind, a.dependent])).toEqual([["serial-chain", true]]);
+  });
+
+  it("proposes parallelizing awaits on separate lines when no later URL uses an earlier answer", () => {
+    // every call already knows "me": it is in the first request's own URL
+    const reqs = [
+      doc("/acct"),
+      { ...req("/api/user?id=me", "Fetch", 4, 86, script("/acct", 2, "load")), responseValueHashes: valueHashes(["me", "Ann"]) },
+      { ...req("/api/orders?user=me", "Fetch", 86, 168, script("/acct", 3, "load")), responseValueHashes: valueHashes(["me"]) },
+      req("/api/recs?user=me", "Fetch", 169, 251, script("/acct", 4, "load")),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice.map((a) => [a.kind, a.site])).toEqual([["parallelize", "load  /acct:2-4"]]);
+  });
+});
+
+describe("buildWaterfall: what a replay has to move together", () => {
+  it("preloads every module the same module imported, not only the slowest", () => {
+    const reqs = [
+      doc("/m"),
+      req("/js/main.js", "Script", 3, 60, parser("/m", 1)),
+      ...[1, 2, 3].map((i) => req(`/js/w${i}.js`, "Script", 61, 61 + 100 * i, { type: "script", url: O + "/js/main.js", line: 1 })),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice).toHaveLength(1);
+    expect(g.advice[0]).toMatchObject({ kind: "preload", urls: ["/js/w1.js", "/js/w2.js", "/js/w3.js"].map(u) });
+    // all three start with main.js (at 3): the last ends at 303 instead of 361
+    expect(g.advice[0].estimatedMs).toBe(58);
+  });
+
+  it("in a step with no document, proposes starting a fetch beside the import that sends it", () => {
+    const reqs = [
+      req("/js/reports.js", "Script", 2, 90, script("/", 10, "open")),
+      req("/api/reports", "Fetch", 92, 180, script("/js/reports.js", 3, "render")),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice).toHaveLength(1);
+    expect(g.advice[0]).toMatchObject({ kind: "start-with-import", urls: [u("/api/reports")], site: "render  /js/reports.js:3" });
+    expect(g.advice[0].estimatedMs).toBe(90);
   });
 });
