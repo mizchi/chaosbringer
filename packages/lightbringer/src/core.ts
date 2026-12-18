@@ -111,6 +111,8 @@ export type {
   NetworkAudit,
   NavigationReport,
   BfcacheReason,
+  CompositingReport,
+  NonCompositedAnimation,
   NetworkAdvice,
   NetworkAdviceKind,
   OriginStat,

@@ -490,6 +490,21 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
   }
 
   // ── summary / findings ───────────────────────────────────────────────────
+  if (report.compositing) {
+    const c = report.compositing;
+    lines.push("");
+    lines.push(`  ${p.bold("compositing")}`);
+    for (const a of c.nonCompositedAnimations ?? []) {
+      const props = a.unsupportedProperties.length ? `: ${a.unsupportedProperties.join(", ")}` : "";
+      lines.push(`    ${p.yellow(`non-composited animation ${a.name} on ${a.node}${props}`)} ${p.dim(`(${a.reasons.join(", ")})`)}`);
+    }
+    if (c.nonCompositedCount)
+      lines.push(p.dim(`    (+${c.nonCompositedCount - (c.nonCompositedAnimations?.length ?? 0)} more non-composited animations)`));
+    if (c.layers) {
+      const why = c.layers.reasons.slice(0, 5).map((r) => `${r.reason} ${r.count}`).join(", ");
+      lines.push(`    layers ${c.layers.count}${why ? `: ${why}` : ""}`);
+    }
+  }
   if (report.trends && report.trends.length > 0) {
     lines.push("");
     lines.push(`  ${p.bold("memory trends")} ${p.dim("(across repeated steps)")}`);

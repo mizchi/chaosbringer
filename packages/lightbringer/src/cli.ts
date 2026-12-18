@@ -59,7 +59,7 @@ if (argv[0] !== "run" || !argv[1]) {
       "       (a .json runs a declarative scenario; anything else runs an existing\n" +
       "        Playwright spec via `playwright test` + the repo's own config)\n" +
       "       [--gpu] [--cpu N] [--net slow-3g|fast-3g|4g] [--net-loss PERCENT]\n" +
-      "       [--cache cold|warm|disabled] [--cov] [--mem] [--css]\n" +
+      "       [--cache cold|warm|disabled] [--cov] [--mem] [--compositing] [--css]\n" +
       "       [--trace] [--headed] [--emit-budgets [--floor <metric>=<n>]...] [--gate]",
   );
   process.exit(1);
@@ -106,6 +106,7 @@ const gpu = flags.has("--gpu");
 const headed = flags.has("--headed");
 const cov = flags.has("--cov");
 const mem = flags.has("--mem");
+const compositing = flags.has("--compositing");
 const css = flags.has("--css");
 const trace = flags.has("--trace") || css;
 const emitBudgetsFlag = flags.has("--emit-budgets");
@@ -183,6 +184,7 @@ async function runOnce(index: number): Promise<PerfReport> {
           cache,
           coverage: cov,
           memGc: mem,
+          compositing,
           cssStats: css,
           trace,
           settleTimeoutMs: envOpts.settleTimeoutMs,
@@ -271,6 +273,7 @@ function runSpecMode() {
   };
   if (cpuRate > 1) env.PERF_CPU = String(cpuRate);
   if (mem) env.PERF_MEM = "1";
+  if (compositing) env.PERF_COMPOSITING = "1";
   if (cov) env.PERF_COV = "1";
   if (css) env.PERF_CSS = "1";
   if (trace) env.PERF_TRACE = "1";
