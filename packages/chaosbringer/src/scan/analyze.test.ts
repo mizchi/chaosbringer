@@ -400,6 +400,34 @@ describe("analyzeScan: perf", () => {
     expect(f.evidence[0]).toMatch(/^\/ :: click #a: 250ms blocking/);
   });
 
+  it("names the chain fix that saves the most, on loads and actions alike", () => {
+    const wf = (kind: string, ms: number, site: string) => ({
+      criticalMs: 400,
+      depth: 5,
+      path: [],
+      advice: [
+        { kind, urls: [`${U}/api/a`, `${U}/api/b`], site, estimatedMs: ms },
+        { kind: "preload", urls: [`${U}/x.css`], estimatedMs: 20 },
+      ],
+    });
+    const r = analyzeScan(
+      fakeReport(
+        [fakePage(`${U}/`, span("/ :: load", (s) => ((s.network as { waterfall?: unknown }).waterfall = wf("parallelize", 350, "load  /:2"))))],
+        [
+          fakeAction(span("/ :: click #open", (s) => ((s.network as { waterfall?: unknown }).waterfall = wf("start-with-import", 150, "render  /js/r.js:3")))),
+          fakeAction(span("/ :: click #quick", (s) => ((s.network as { waterfall?: unknown }).waterfall = wf("parallelize", 40, "go  /:9")))),
+        ],
+      ),
+    );
+    const f = r.findings.find((x) => x.rule === "shortenable-chain")!;
+    expect(f.severity).toBe("high");
+    expect(f.where).toEqual(["/ :: load", "/ :: click #open"]);
+    expect(f.evidence).toEqual([
+      "/ :: load: parallelize 2 requests at load  /:2, about 350ms sooner",
+      "/ :: click #open: start-with-import 2 requests at render  /js/r.js:3, about 150ms sooner",
+    ]);
+  });
+
   it("counts requests only on actions for chatty-action, and waves only on loads", () => {
     const r = analyzeScan(
       fakeReport(

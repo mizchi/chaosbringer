@@ -149,6 +149,8 @@ export const SCAN_THRESHOLDS = {
   repeatDownloads: { warn: 3, poor: 10 },
   /** Waterfall depth (serial request waves) of a page load. */
   loadWaves: { warn: 4, poor: 6 },
+  /** What the best change to a step's request chain would save (ms; lightbringer's waterfall advice). */
+  chainSavingMs: { warn: 100, poor: 300 },
   /** Transfer size of one page visit (KB). */
   pageKB: { warn: 1500, poor: 4000 },
   /** Third-party requests of one page visit. */
@@ -385,6 +387,20 @@ export const RULE_PATTERNS: Record<string, readonly string[]> = {
     "dependent-chain-combine",
     "script-injected-tag-chain",
     "fetch-after-bundle",
+  ],
+  "shortenable-chain": [
+    "request-waterfall",
+    "waterfall-amplifies-delay",
+    "dependent-chain-combine",
+    "n-plus-one",
+    "css-import-chain",
+    "late-font-discovery",
+    "late-discovered-lcp",
+    "module-import-chain",
+    "unbundled-modules",
+    "script-injected-tag-chain",
+    "fetch-after-bundle",
+    "lazy-chunk-then-fetch",
   ],
   "dropped-frames": ["layout-animation", "unthrottled-scroll", "long-task-click"],
   "slow-request": ["no-cache-headers", "over-fetching-api", "cors-preflight-per-request", "api-redirect-hop"],
@@ -1513,6 +1529,19 @@ const SPAN_RULES: SpanRule[] = [
       }`,
   },
   {
+    rule: "shortenable-chain",
+    title: "Request chains a change would shorten",
+    hint: "lightbringer replayed the step's requests with one chain changed and they finished this much sooner. parallelize: send the awaited requests together (Promise.all). serial-chain: each needs the one before; walk the chain on the server (one endpoint). batch: fetch the items with the list. preload: name the late-found file in the HTML (preload, modulepreload). start-with-import: start the data request beside the import().",
+    thresholds: SCAN_THRESHOLDS.chainSavingMs,
+    warnSeverity: "medium",
+    value: (s) => topChainAdvice(s)?.estimatedMs,
+    line: (s) => {
+      const a = topChainAdvice(s)!;
+      const n = a.urls.length;
+      return `${s.key}: ${a.kind} ${n} request${n === 1 ? "" : "s"}${a.site ? ` at ${a.site}` : ""}, about ${fmt(a.estimatedMs)}ms sooner`;
+    },
+  },
+  {
     rule: "dropped-frames",
     title: "Janky steps (dropped frames)",
     hint: "The page missed display frames during the step: long tasks, layout-triggering animations, or heavy scroll handlers.",
@@ -1699,6 +1728,11 @@ export function assetIdentity(url: string): string {
 /** A step that created a document: a click that followed a link, a submit that reloaded. */
 function navigated(s: PerfSpanReport): boolean {
   return (s.navigations ?? 0) > 0;
+}
+
+/** The waterfall advice of a step that saves the most (lightbringer sorts it so). */
+function topChainAdvice(s: PerfSpanReport) {
+  return s.network.waterfall?.advice[0];
 }
 
 function isLoad(s: PerfSpanReport): boolean {

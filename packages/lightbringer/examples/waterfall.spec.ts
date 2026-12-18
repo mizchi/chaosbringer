@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, expect } from "@playwright/test";
 import { chromium, type Browser } from "playwright";
-import { startSession, logSummary, type PerfReport } from "../src/core";
+import { startSession, logSummary, type PerfReport, type SessionOptions } from "../src/core";
 
 // The waterfall graph against one page per waterfall shape (the shapes table
 // of examples/perf-patterns): awaited fetches in a loop and in a chain, a
@@ -86,11 +86,11 @@ test.afterAll(async () => {
   await browser.close();
 });
 
-async function measure(path: string): Promise<PerfReport> {
+async function measure(path: string, opts: SessionOptions = {}): Promise<PerfReport> {
   const context = await browser.newContext();
   const page = await context.newPage();
   const client = await context.newCDPSession(page);
-  const session = await startSession(page, client, {});
+  const session = await startSession(page, client, opts);
   await session.controller.measure(
     "load",
     async () => {
@@ -144,6 +144,11 @@ test("the same requests sent together: no waterfall to report", async () => {
 test("a chain whose links need the answer before: a serial chain over its lines", async () => {
   const wf = (await waterfallOf("/chain"))!;
   expect(wf.advice.map((a) => [a.kind, a.site, a.dependent])).toEqual([["serial-chain", "load  /chain:3-5", true]]);
+});
+
+test("without reading answers, a chain over separate lines is not called dependent", async () => {
+  const wf = (await measure("/chain", { responseValues: false })).spans.find((s) => s.name === "load")!.network.waterfall!;
+  expect(wf.advice.map((a) => [a.kind, a.dependent])).toEqual([["serial-chain", undefined]]);
 });
 
 test("a list then its items: batch the items", async () => {

@@ -94,6 +94,14 @@ export interface SessionOptions {
    */
   oopif?: boolean;
   /**
+   * Read each small JSON answer to a Fetch / XHR (64 KB or less on the wire)
+   * and keep the hashes of its string and number values, never the values,
+   * so the waterfall graph can tell a request chain that needs each answer
+   * from one that does not (`network.waterfall` advice). Default true; false
+   * reads no response body.
+   */
+  responseValues?: boolean;
+  /**
    * Before its final drain, finish() waits — bounded: 5 frames at normal
    * cadence, 8 in all, 1 s — for a contentful paint or a larger image the
    * browser has drawn but not yet presented, so `report.vitals` carry it
@@ -505,6 +513,7 @@ export async function startSession(
     const emulation = targetEmulation({ cpuRate, netProfile: opts.netProfile ?? null, cache: opts.cache ?? null });
     const network = await startNetworkCapture(client, {
       childTargets: opts.oopif !== false,
+      responseValues: opts.responseValues !== false,
       // An OOPIF runs in its own renderer and its requests on its own target:
       // throttling set on the page's session does not reach it.
       onChild: async (child) => {
