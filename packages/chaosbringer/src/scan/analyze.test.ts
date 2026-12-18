@@ -428,6 +428,25 @@ describe("analyzeScan: perf", () => {
     ]);
   });
 
+  it("marks a serial chain whose later URL uses an earlier answer as dependent, and leaves an unread one unmarked", () => {
+    const wf = (dependent: boolean) => ({
+      criticalMs: 400,
+      depth: 4,
+      path: [],
+      advice: [{ kind: "serial-chain", urls: [`${U}/api/a`, `${U}/api/b`], site: "load  /:2-3", ...(dependent ? { dependent: true } : {}), estimatedMs: 200 }],
+    });
+    const r = analyzeScan(
+      fakeReport(
+        [fakePage(`${U}/`, span("/ :: load", (s) => ((s.network as { waterfall?: unknown }).waterfall = wf(true))))],
+        [fakeAction(span("/ :: click #b", (s) => ((s.network as { waterfall?: unknown }).waterfall = wf(false))))],
+      ),
+    );
+    expect(r.findings.find((x) => x.rule === "shortenable-chain")!.evidence).toEqual([
+      "/ :: load: serial-chain (dependent) 2 requests at load  /:2-3, about 200ms sooner",
+      "/ :: click #b: serial-chain 2 requests at load  /:2-3, about 200ms sooner",
+    ]);
+  });
+
   it("counts requests only on actions for chatty-action, and waves only on loads", () => {
     const r = analyzeScan(
       fakeReport(

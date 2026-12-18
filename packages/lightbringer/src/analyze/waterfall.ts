@@ -229,7 +229,11 @@ function adviseOnPath(
 ): WaterfallAdvice[] {
   const base = replayEnd(slots, new Map());
   const saving = (changes: Map<number, Slot>) => round(base - replayEnd(slots, changes));
-  const awaitChildren = (p: number) => nodes.flatMap((n, i) => (n.parent === p && n.edge === "await" ? [i] : []));
+  // The await children of `p` sent from the same line as `child`: a batch is one line's requests.
+  const fanOf = (p: number, child: number) =>
+    nodes.flatMap((n, i) =>
+      n.parent === p && n.edge === "await" && reqs[i].initiator?.line === reqs[child].initiator?.line ? [i] : [],
+    );
   const advice: WaterfallAdvice[] = [];
   const used = new Set<number>();
 
@@ -239,7 +243,7 @@ function adviseOnPath(
     const prev = path[k - 1];
 
     // Several requests from one line after one response: a list, then its items.
-    const fan = awaitChildren(prev);
+    const fan = fanOf(prev, node);
     if (fan.length >= 2) {
       const changes = new Map(fan.map((c) => [c, { parent: prev, offset: 0, dur: 0 }]));
       advice.push({
@@ -259,7 +263,7 @@ function adviseOnPath(
     while (k + 1 < path.length) {
       const next = path[k + 1];
       const sameScript = reqs[next].initiator?.url === reqs[node].initiator?.url;
-      if (nodes[next].edge !== "await" || !sameScript || awaitChildren(path[k]).length >= 2) break;
+      if (nodes[next].edge !== "await" || !sameScript || fanOf(path[k], next).length >= 2) break;
       run.push(next);
       k++;
     }
@@ -386,15 +390,14 @@ export function toSpanWaterfall(w: Waterfall): SpanWaterfall | undefined {
 }
 
 /**
- * Whether `run[k]`'s URL carries a value that `run[k - 1]`'s answer had and
- * no earlier URL of the run did: the request needed that answer. A value the
- * code already had (an id in the first request's URL) proves nothing.
+ * Whether `run[k]`'s URL carries a value that an earlier answer of the run
+ * had and no earlier URL of the run did: the request needed that answer. A
+ * value the code already had (an id in the first request's URL) proves nothing.
  */
 function dataFlows(reqs: readonly NetReq[], run: readonly number[], k: number): boolean {
-  const answer = reqs[run[k - 1]].responseValueHashes;
-  if (!answer || answer.length === 0) return false;
+  const had = new Set(run.slice(0, k).flatMap((i) => reqs[i].responseValueHashes ?? []));
+  if (had.size === 0) return false;
   const known = new Set(run.slice(0, k).flatMap((i) => urlTokens(reqs[i].url)));
-  const had = new Set(answer);
   return urlTokens(reqs[run[k]].url).some((t) => !known.has(t) && had.has(valueHash(t)));
 }
 
@@ -419,7 +422,7 @@ export function urlTokens(url: string): string[] {
 
 const MIN_VALUE_LENGTH = 2;
 const MAX_VALUE_LENGTH = 128;
-/** Leaves read from one answer; a bigger answer keeps its first ones. */
+/** Leaves read from one answer; a bigger answer is left unread. */
 const MAX_VALUES = 1000;
 
 /** FNV-1a 32-bit of a string: a value's stand-in, so answers' values are never kept. */
@@ -441,7 +444,9 @@ export function valueHashes(values: Iterable<string>): number[] {
 
 /**
  * The hashes of a JSON answer's string and number leaves (what
- * `NetReq.responseValueHashes` holds); undefined when the body is not JSON.
+ * `NetReq.responseValueHashes` holds); undefined when the body is not JSON or
+ * has more than `MAX_VALUES` leaves. Partial hashes would read as "no later
+ * URL uses this answer" and turn a dependent chain into `parallelize` advice.
  */
 export function jsonValueHashes(body: string): number[] | undefined {
   let doc: unknown;
@@ -459,5 +464,6 @@ export function jsonValueHashes(body: string): number[] | undefined {
     else if (Array.isArray(v)) stack.push(...v);
     else if (v && typeof v === "object") stack.push(...Object.values(v));
   }
+  if (stack.length > 0) return undefined;
   return valueHashes(values);
 }

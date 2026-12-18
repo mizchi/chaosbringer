@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Initiator, NetReq } from "./network";
-import { buildWaterfall, valueHashes } from "./waterfall";
+import { buildWaterfall, jsonValueHashes, valueHashes } from "./waterfall";
 
 // Timings and initiators recorded from Chromium (CDP, no async stacks) on the
 // six waterfall shapes; see the shapes table in examples/perf-patterns.
@@ -106,6 +106,17 @@ describe("buildWaterfall: awaited fetches", () => {
     expect(g.advice.map((a) => [a.kind, a.urls.length, a.estimatedMs])).toEqual([["batch", 3, 3]]);
   });
 
+  it("does not call requests from different lines after one response a batch", () => {
+    const reqs = [
+      doc("/two"),
+      req("/api/config", "Fetch", 4, 86, script("/two", 2, "load")),
+      req("/api/user", "Fetch", 86, 168, script("/two", 3, "load")),
+      req("/api/feed", "Fetch", 86, 250, script("/two", 4, "load")),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice.map((a) => a.kind)).not.toContain("batch");
+  });
+
   it("does not link a request to one that ended just before it in another script", () => {
     const reqs = [
       doc("/x"),
@@ -202,6 +213,28 @@ describe("buildWaterfall: data flow between awaited requests", () => {
     ];
     const g = buildWaterfall(reqs);
     expect(g.advice.map((a) => [a.kind, a.site])).toEqual([["parallelize", "load  /acct:2-4"]]);
+  });
+
+  it("calls a chain dependent when a later URL carries a value from any earlier answer, not only the last", () => {
+    const reqs = [
+      doc("/cfg"),
+      { ...req("/api/config", "Fetch", 4, 86, script("/cfg", 2, "load")), responseValueHashes: valueHashes(["acme"]) },
+      { ...req("/api/health", "Fetch", 86, 168, script("/cfg", 3, "load")), responseValueHashes: valueHashes([]) },
+      req("/api/data?tenant=acme", "Fetch", 169, 251, script("/cfg", 4, "load")),
+    ];
+    const g = buildWaterfall(reqs);
+    expect(g.advice.map((a) => [a.kind, a.dependent])).toEqual([["serial-chain", true]]);
+  });
+});
+
+describe("jsonValueHashes", () => {
+  it("reads every string and number leaf of a small answer", () => {
+    expect(jsonValueHashes(JSON.stringify({ tenant: "acme", n: [42] }))).toEqual(valueHashes(["acme", "42"]));
+  });
+
+  it("gives no hashes (answer unread) when the leaf cap stops the walk before every value", () => {
+    const body = JSON.stringify({ tenant: "acme", padding: Array(1000).fill(0) });
+    expect(jsonValueHashes(body)).toBeUndefined();
   });
 });
 

@@ -65,8 +65,15 @@ interface Row {
   fixed: VariantResult;
   /** slow − fixed effectiveMs */
   measuredMs: number | null;
-  verdict: "hit" | "wrong-kind" | "miss" | "quiet" | "noise";
+  /**
+   * `incomplete`: a variant had no span matching the key (perf attachment
+   * failed), so no advice is not evidence. `error`: the crawl threw.
+   */
+  verdict: "hit" | "wrong-kind" | "miss" | "quiet" | "noise" | "incomplete" | "error";
+  error?: string;
 }
+
+const NO_RESULT: VariantResult = { spans: 0, kinds: [], estimatedMs: null, effectiveMs: null, depth: null };
 
 async function variantResult(pattern: Pattern, variant: Variant, runs: number): Promise<VariantResult> {
   const m = await measureVariant(pattern, variant, { runs });
@@ -89,7 +96,8 @@ async function variantResult(pattern: Pattern, variant: Variant, runs: number): 
   return { spans: spans.length, kinds: [...kinds].sort(), estimatedMs: median(est), effectiveMs: median(eff), depth: median(depth), ...(sample ? { sample } : {}) };
 }
 
-function verdictOf(expected: Kind[] | undefined, slow: VariantResult): Row["verdict"] {
+function verdictOf(expected: Kind[] | undefined, slow: VariantResult, fixed: VariantResult): Row["verdict"] {
+  if (slow.spans === 0 || fixed.spans === 0) return "incomplete";
   if (!expected) return slow.kinds.length > 0 ? "noise" : "quiet";
   if (slow.kinds.length === 0) return "miss";
   return expected.some((k) => slow.kinds.includes(k)) ? "hit" : "wrong-kind";
@@ -104,11 +112,13 @@ for (const p of patterns) {
     const slow = await variantResult(p, "slow", runs);
     const fixed = await variantResult(p, "fixed", runs);
     const measuredMs = slow.effectiveMs !== null && fixed.effectiveMs !== null ? Math.round(slow.effectiveMs - fixed.effectiveMs) : null;
-    const row: Row = { id: p.id, ...(exp ? { shape: exp.shape, expected: exp.kinds } : {}), slow, fixed, measuredMs, verdict: verdictOf(exp?.kinds, slow) };
+    const row: Row = { id: p.id, ...(exp ? { shape: exp.shape, expected: exp.kinds } : {}), slow, fixed, measuredMs, verdict: verdictOf(exp?.kinds, slow, fixed) };
     rows.push(row);
     console.error(`${p.id}: ${row.verdict}  slow=[${slow.kinds}] est=${slow.estimatedMs} fixed=[${fixed.kinds}] measured=${measuredMs}`);
   } catch (e) {
-    console.error(`${p.id}: error ${(e as Error).message.split("\n")[0]}`);
+    const error = (e as Error).message.split("\n")[0];
+    rows.push({ id: p.id, ...(exp ? { shape: exp.shape, expected: exp.kinds } : {}), slow: NO_RESULT, fixed: NO_RESULT, measuredMs: null, verdict: "error", error });
+    console.error(`${p.id}: error ${error}`);
   }
 }
 
@@ -116,12 +126,13 @@ const table = [
   "| pattern | shape | expected | slow: advice | est. ms | measured ms | fixed: advice | verdict |",
   "|---|---|---|---|---|---|---|---|",
   ...rows
-    .filter((r) => r.shape || r.slow.kinds.length || r.fixed.kinds.length)
+    .filter((r) => r.shape || r.slow.kinds.length || r.fixed.kinds.length || r.verdict === "error" || r.verdict === "incomplete")
     .map((r) => `| ${r.id} | ${r.shape ?? "–"} | ${r.expected?.join(", ") ?? "–"} | ${r.slow.kinds.join(", ") || "–"} | ${r.slow.estimatedMs ?? "–"} | ${r.measuredMs ?? "–"} | ${r.fixed.kinds.join(", ") || "–"} | ${r.verdict} |`),
 ];
 const count = (v: Row["verdict"]) => rows.filter((r) => r.verdict === v).length;
 console.log(table.join("\n"));
 console.log(
-  `\nshaped: ${count("hit")} hit, ${count("wrong-kind")} wrong kind, ${count("miss")} miss; unshaped: ${count("noise")} with advice, ${count("quiet")} quiet; fixed variants with advice: ${rows.filter((r) => r.fixed.kinds.length).length}`,
+  `\nshaped: ${count("hit")} hit, ${count("wrong-kind")} wrong kind, ${count("miss")} miss; unshaped: ${count("noise")} with advice, ${count("quiet")} quiet; fixed variants with advice: ${rows.filter((r) => r.fixed.kinds.length).length}; ${count("incomplete")} incomplete, ${count("error")} error`,
 );
 if (process.env.OUT) writeFileSync(process.env.OUT, JSON.stringify(rows, null, 1));
+if (count("error") + count("incomplete") > 0) process.exitCode = 1;

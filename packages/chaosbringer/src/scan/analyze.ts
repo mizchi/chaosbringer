@@ -1531,14 +1531,14 @@ const SPAN_RULES: SpanRule[] = [
   {
     rule: "shortenable-chain",
     title: "Request chains a change would shorten",
-    hint: "lightbringer replayed the step's requests with one chain changed and they finished this much sooner. parallelize: send the awaited requests together (Promise.all). serial-chain: each needs the one before; walk the chain on the server (one endpoint). batch: fetch the items with the list. preload: name the late-found file in the HTML (preload, modulepreload). start-with-import: start the data request beside the import().",
+    hint: "lightbringer replayed the step's requests with one chain changed and they finished this much sooner. parallelize: send the awaited requests together (Promise.all). serial-chain (dependent): a later URL uses an earlier answer; walk the chain on the server (one endpoint). serial-chain without (dependent): the answers were not inspected, so check whether each request needs the one before; if not, send them together. batch: fetch the items with the list. preload: name the late-found file in the HTML (preload, modulepreload). start-with-import: start the data request beside the import().",
     thresholds: SCAN_THRESHOLDS.chainSavingMs,
     warnSeverity: "medium",
     value: (s) => topChainAdvice(s)?.estimatedMs,
     line: (s) => {
       const a = topChainAdvice(s)!;
       const n = a.urls.length;
-      return `${s.key}: ${a.kind} ${n} request${n === 1 ? "" : "s"}${a.site ? ` at ${a.site}` : ""}, about ${fmt(a.estimatedMs)}ms sooner`;
+      return `${s.key}: ${a.kind}${a.dependent ? " (dependent)" : ""} ${n} request${n === 1 ? "" : "s"}${a.site ? ` at ${a.site}` : ""}, about ${fmt(a.estimatedMs)}ms sooner`;
     },
   },
   {
