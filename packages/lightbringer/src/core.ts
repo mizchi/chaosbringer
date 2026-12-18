@@ -42,6 +42,7 @@ export type {
   VitalsBudget,
   PerfReport,
   DocumentReport,
+  SoftNavigationReport,
   CssProfile,
   MediaReport,
   RenderBlocking,
@@ -88,6 +89,7 @@ export type {
 export type {
   CollectorOptions,
   DrainPayload,
+  SoftNavigationRaw,
   PerfStore,
   PerfWindow,
   BrowserMetric,

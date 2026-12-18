@@ -190,6 +190,9 @@ export function buildReport(
   );
 
   const trends = buildTrends(spanReports);
+  const softNavigations = docs.flatMap((d) =>
+    (d.softNavigations ?? []).map((s) => ({ url: s.url, startMs: round(s.startTime), vitals: toVitalSamples(s.vitals) })),
+  );
 
   return {
     title,
@@ -202,6 +205,7 @@ export function buildReport(
     ...(networkAudit.origins.length > 0 || networkAudit.advice.length > 0 ? { networkAudit } : {}),
     ...(docs.length === 1 && navigations[0] ? { navigation: navigations[0] } : {}),
     ...(trends.length ? { trends } : {}),
+    ...(softNavigations.length ? { softNavigations } : {}),
     ...(docs.length > 1
       ? {
           documents: docs.map((d, i) => ({
@@ -490,6 +494,16 @@ export function logSummary(report: PerfReport, memGc: boolean = false): void {
   }
 
   // ── summary / findings ───────────────────────────────────────────────────
+  if (report.softNavigations && report.softNavigations.length > 0) {
+    lines.push("");
+    lines.push(`  ${p.bold("soft navigations")} ${p.dim("(per route, from the interaction that started each)")}`);
+    for (const s of report.softNavigations) {
+      const v = s.vitals;
+      lines.push(
+        `    ${shortenUrl(s.url)}  ${p.dim(`at ${s.startMs}ms`)}  FCP=${rated(v.FCP)}  LCP=${rated(v.LCP)}  INP=${rated(v.INP)}  CLS=${rated(v.CLS)}`,
+      );
+    }
+  }
   if (report.compositing) {
     const c = report.compositing;
     lines.push("");

@@ -4,7 +4,7 @@
 // time, so once merged, document identity no longer matters for time — spans are
 // matched purely by epoch window. Web-vitals are kept per document.
 // ---------------------------------------------------------------------------
-import type { BrowserMetric, DrainPayload, LoafScript, PerfStore } from "./browser";
+import type { BrowserMetric, DrainPayload, LoafScript, PerfStore, SoftNavigationRaw } from "./browser";
 import type { EpochLoafScriptTiming } from "./analyze/interaction";
 import type { EpochEvent } from "./analyze/vitals";
 import type { EpochLayoutShift } from "./analyze/layout-shift";
@@ -46,6 +46,8 @@ export interface DocumentVitalsRaw {
   navigationUrl?: string;
   /** ms from timeOrigin; only for a prerendered page that was activated */
   activationStart?: number;
+  /** this document's soft navigations, in start order (absent when none was reported) */
+  softNavigations?: SoftNavigationRaw[];
 }
 
 /** Read-only view buildReport consumes. */
@@ -186,6 +188,15 @@ export class PerfAccumulator implements AccumulatedEntries {
     if (p.navigationUrl) doc.navigationUrl = p.navigationUrl;
     if (p.activationStart !== undefined) doc.activationStart = p.activationStart;
     Object.assign(doc.vitals, p.vitals ?? {});
+    for (const s of p.softNavigations ?? []) {
+      const navs = (doc.softNavigations ??= []);
+      const known = navs.find((n) => n.navigationId === s.navigationId);
+      if (known) Object.assign(known.vitals, s.vitals);
+      else {
+        navs.push({ ...s, vitals: { ...s.vitals } });
+        navs.sort((a, b) => a.startTime - b.startTime);
+      }
+    }
   }
 
   /** Drop stored frames after `epoch` (the idle gap after the last closed span). */

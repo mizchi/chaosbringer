@@ -357,6 +357,28 @@ never restores a page: to see real bfcache misses, launch the full build with
 `chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--disable-back-forward-cache"] })`.
 The summary prints a `nav` line per document and a `bfcache` line on a miss.
 Report-only: no budget, median or `regress`.
+**Soft navigations (single-page apps, `PERF_SOFTNAV=1`, `--soft-nav`,
+`softNavigations: true`).** A same-document route change the
+browser attributes to an interaction (a click that pushes a history entry and
+repaints the page's content) is a soft navigation: Chromium reports
+`soft-navigation` entries by default since 151, no launch flag. The collector
+registers web-vitals' callbacks a second time with `reportSoftNavs: true`, as
+web-vitals advises, so the page's own `vitals` keep measuring as before, and
+`report.softNavigations[]` lists each one in navigation order:
+`{ url, startMs, vitals }`. `startMs` is the interaction that started it, ms from
+its document's `timeOrigin`; `vitals` are FCP, LCP, INP and CLS measured from
+that start, as web-vitals reports them for a soft navigation (no TTFB; an
+element that stays across the route change is not repainted, so it does not
+count toward FCP / LCP; INP covers only the interactions after it). The latest
+50 per document are kept. Absent when the browser reported none, in browsers
+without `soft-navigation` entries, and unless asked: the second set of callbacks
+adds web-vitals' event listeners to the page, so `jsEventListeners` reads
+higher with it on (about 15 per document in this repo's crawl fixture). The
+page's collector is installed by its first session, with that session's
+choice. A soft navigation is reported once its first paint is presented: one
+started right before `finish()` outside a span, with nothing waiting for that
+paint, can be missed (a span's settle waits for it). The summary prints a line per soft navigation
+under `soft navigations`. Report-only: no budget, median or `regress`.
 
 > **Behaviour change:** `finish()` used to leave the binding, the collector and
 > its init script on the page, so the page kept moving its records into a
@@ -454,7 +476,8 @@ gates as before. Step fields: `goto`, `click`, `fill`+`text`, `press`, `drag`+`b
 `waitFor`, `wait`, and a per-step `settle` (`networkidle` (default) / `load` /
 `raf` / a number of ms). Flags: `--repeat N`, `--out DIR`, `--gpu`, `--cpu N`,
 `--net slow-3g|fast-3g|4g`, `--net-loss PERCENT`, `--cache cold|warm|disabled`,
-`--cov`, `--mem`, `--heap`, `--compositing`, `--css`, `--trace`, `--headed`.
+`--cov`, `--mem`, `--heap`, `--soft-nav`, `--compositing`, `--css`, `--trace`,
+`--headed`.
 
 The CLI bundles Playwright; the browser binary is the only prerequisite
 (`npx playwright install chromium`). For CI integration or app-code spans, use the
@@ -475,7 +498,7 @@ pnpm dlx lightbringer run e2e/ --config playwright.config.ts --repeat 5 --emit-b
 It works by injecting a Node loader that swaps the spec's `@playwright/test` `test`
 for the auto-instrumented one (the same as `lightbringer/auto`), so each
 `page.goto` / `getByRole(...).click()` becomes a span. `--config`, `--repeat`
-(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--heap/--compositing/--cov/--css/--trace/--net/--net-loss/--cache`)
+(→ `--repeat-each`) and the PERF flags (`--cpu/--mem/--heap/--soft-nav/--compositing/--cov/--css/--trace/--net/--net-loss/--cache`)
 are forwarded (`--cache warm` is refused: a spec has no URL to load first); `--emit-budgets` / `--gate` work per spec file. Same caveat as
 auto-span: a span is one action's own cost, not "until the next assertion".
 
@@ -979,8 +1002,8 @@ logSummary(report);
 
 `SessionOptions`: `cpuRate`, `netProfile` (with an optional `packetLoss`),
 `cache` (`"cold"` / `"disabled"`), `trace` + `tracePath`, `cssStats`,
-`coverage`, `memGc`, `heapProfile`, `compositing`, `settleTimeoutMs`, `settle`,
-`installCollector`,
+`coverage`, `memGc`, `heapProfile`, `softNavigations`, `compositing`,
+`settleTimeoutMs`, `settle`, `installCollector`,
 `evaluateTimeoutMs`, `oopif` (count out-of-process iframes' network, default
 `true`), `awaitPaint` (below, default `true`), `excludeCurrentDocument` (above,
 default `false`). The fixture and CLI map the `PERF_*` env vars onto these
@@ -1069,7 +1092,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `--net slow-3g\|fast-3g\|4g` | network emulation |
 | `--net-loss PERCENT` | drop that percent of packets, (0, 100] |
 | `--cache cold\|warm\|disabled` | HTTP cache for each run; `warm` loads the scenario's `url` once before measuring (scenario only) |
-| `--mem` / `--heap` / `--compositing` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
+| `--mem` / `--heap` / `--soft-nav` / `--compositing` / `--cov` / `--css` / `--trace` | enable the matching `PERF_*` analysis |
 | `--headed` | show the browser |
 
 ### Env flags (test-fixture mode)
@@ -1084,6 +1107,7 @@ the scenario DSL; anything else runs through `playwright test` with your config.
 | `PERF_CACHE=cold\|disabled` | clear the HTTP cache at session start, or skip it for every request |
 | `PERF_MEM=1` | force GC at span boundaries (retained-only memory deltas) |
 | `PERF_HEAP=1` | sampling heap profile: which functions allocated what was live at the end |
+| `PERF_SOFTNAV=1` | per-route vitals of soft navigations (adds web-vitals' listeners to the page) |
 | `PERF_COMPOSITING=1` | non-composited animations and the layer count with its compositing reasons |
 | `PERF_CSS=1` | per-selector SelectorStats in the trace (implies a trace) |
 | `PERF_COV=1` | record JS + CSS coverage across the scenario |

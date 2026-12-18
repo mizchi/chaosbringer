@@ -71,6 +71,8 @@ export type EnvSessionOptions = SessionOptions & {
    * which functions allocated what was still live at the end (after a forced GC).
    */
   heapProfile: boolean;
+  /** PERF_SOFTNAV=1: report each soft navigation's vitals (see SessionOptions.softNavigations) */
+  softNavigations: boolean;
   /** PERF_COMPOSITING=1: report non-composited animations and the layer count (see SessionOptions.compositing) */
   compositing: boolean;
   /** PERF_SETTLE_TIMEOUT (ms, default 5000) */
@@ -97,6 +99,7 @@ export function sessionOptionsFromEnv(
     coverage: env.PERF_COV === "1",
     memGc: env.PERF_MEM === "1",
     heapProfile: env.PERF_HEAP === "1",
+    softNavigations: env.PERF_SOFTNAV === "1",
     compositing: env.PERF_COMPOSITING === "1",
     settleTimeoutMs: Number(env.PERF_SETTLE_TIMEOUT ?? String(DEFAULT_SETTLE_TIMEOUT_MS)),
     assert: env.PERF_ASSERT === "1",
@@ -111,7 +114,17 @@ export function sessionOptionsFromEnv(
 export function toSessionOptions(
   o: Pick<
     EnvSessionOptions,
-    "cpuRate" | "netProfile" | "cache" | "cssStats" | "trace" | "coverage" | "memGc" | "heapProfile" | "compositing" | "settleTimeoutMs"
+    | "cpuRate"
+    | "netProfile"
+    | "cache"
+    | "cssStats"
+    | "trace"
+    | "coverage"
+    | "memGc"
+    | "heapProfile"
+    | "softNavigations"
+    | "compositing"
+    | "settleTimeoutMs"
   >,
   tracePath: string,
 ): SessionOptions {
@@ -125,6 +138,7 @@ export function toSessionOptions(
     coverage: o.coverage,
     memGc: o.memGc,
     heapProfile: o.heapProfile,
+    softNavigations: o.softNavigations,
     compositing: o.compositing,
     settleTimeoutMs: o.settleTimeoutMs,
   };
