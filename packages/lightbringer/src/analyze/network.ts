@@ -3,6 +3,7 @@
 // Pure: consumes plain NetReq records produced by the capture layer.
 import { requestDetail, type CdpResourceTiming, type RequestDetail, type ServerTimingEntry } from "./request-detail";
 import { round, type EpochWindow } from "./util";
+import { buildWaterfall, toSpanWaterfall, type SpanWaterfall } from "./waterfall";
 
 /**
  * What triggered a request (CDP `Network.requestWillBeSent.initiator`). The
@@ -14,6 +15,21 @@ export interface Initiator {
   type: string;
   /** best-effort triggering site: "functionName  url:line" (script) or "url:line" (parser) */
   frame?: string;
+  /**
+   * The script that issued the request (its topmost stack frame with a URL),
+   * or for a parser / import the document, stylesheet or module that named it.
+   * The waterfall graph links a request to the request that delivered this URL.
+   */
+  url?: string;
+  /** 1-based line in `url` */
+  line?: number;
+  /** function name of the issuing frame; "(anonymous)" for an unnamed one */
+  fn?: string;
+  /**
+   * Description of the async parent stack (`await`, `Promise.then`, …).
+   * CDP sends it only while async call stacks are on (`Debugger.setAsyncCallStackDepth`).
+   */
+  async?: string;
 }
 
 /** Requests grouped by what issued them (heaviest first, by request count). */
@@ -125,6 +141,12 @@ export interface SpanNetwork {
    * request of the span was over).
    */
   settledUnfinished?: true;
+  /**
+   * The span's own requests, polled ones left out, as a dependency graph:
+   * its critical path and what would shorten it (analyze/waterfall). Absent
+   * when no request waited for another past the first wave.
+   */
+  waterfall?: SpanWaterfall;
   /**
    * Each entry also carries the request's RequestDetail (timing phases,
    * protocol, priority, Early Hints, Server-Timing), each key absent without
@@ -272,6 +294,7 @@ export interface CdpInitiator {
       url?: string;
       lineNumber?: number;
     }>;
+    parent?: { description?: string };
   };
 }
 
@@ -322,15 +345,29 @@ export function summarizeInitiator(
   const frames = init.stack?.callFrames ?? [];
   // the topmost frame with a script URL is the code that issued the request
   const top = frames.find((f) => f.url) ?? frames[0];
+  const async = init.stack?.parent?.description;
   if (top) {
     const fn = top.functionName || "(anonymous)";
-    const loc = top.url ? `${shortenUrl(top.url)}:${(top.lineNumber ?? 0) + 1}` : "";
-    return { type, frame: `${fn}  ${loc}`.trim() };
+    const line = (top.lineNumber ?? 0) + 1;
+    const loc = top.url ? `${shortenUrl(top.url)}:${line}` : "";
+    return {
+      type,
+      frame: `${fn}  ${loc}`.trim(),
+      ...(top.url ? { url: top.url, line } : {}),
+      fn,
+      ...(async ? { async } : {}),
+    };
   }
-  // parser-inserted (e.g. <img>/<script src>): initiator.url is the referencing doc
+  // parser-inserted (e.g. <img>/<script src>, @import, a static module
+  // import): initiator.url is the document, stylesheet or module that named it
   if (init.url) {
     const loc = init.lineNumber != null ? `:${init.lineNumber + 1}` : "";
-    return { type, frame: `${shortenUrl(init.url)}${loc}` };
+    return {
+      type,
+      frame: `${shortenUrl(init.url)}${loc}`,
+      url: init.url,
+      ...(init.lineNumber != null ? { line: init.lineNumber + 1 } : {}),
+    };
   }
   return { type };
 }
@@ -764,6 +801,8 @@ export function buildSpanNetwork(
   let backgroundRequests = 0;
   const foregroundIntervals: Array<[number, number]> = [];
   let polledOwn = 0;
+  // The span's own requests without the polled ones: what the waterfall graph reads.
+  const foreground: NetReq[] = [];
   for (const r of reqs) {
     // A request with no response yet (still in flight, or failed / aborted:
     // capture only records `loadingFinished`) has no known end; it is a point.
@@ -787,7 +826,10 @@ export function buildSpanNetwork(
     const endpoint = endpointOf(r);
     const polled = around.polled.has(endpoint);
     if (polled) polledOwn += 1;
-    else if (interval) foregroundIntervals.push(interval);
+    else {
+      foreground.push(r);
+      if (interval) foregroundIntervals.push(interval);
+    }
     const left = backgroundBudget.get(endpoint) ?? 0;
     if (left > 0) {
       backgroundBudget.set(endpoint, left - 1);
@@ -836,6 +878,12 @@ export function buildSpanNetwork(
     // Over every own request, before the detail list below is capped.
     ...(settledEnd != null ? { settledMs: round(settledEnd - span.startEpochMs) } : {}),
     ...(unsettled ? { settledUnfinished: true as const } : {}),
+    ...withWaterfall(foreground, span.startEpochMs),
     requests: requests.slice(0, REQUESTS_PER_SPAN_LIMIT),
   };
+}
+
+function withWaterfall(reqs: readonly NetReq[], originEpochMs: number): { waterfall?: SpanWaterfall } {
+  const waterfall = toSpanWaterfall(buildWaterfall(reqs, originEpochMs));
+  return waterfall ? { waterfall } : {};
 }

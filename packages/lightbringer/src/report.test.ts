@@ -553,3 +553,34 @@ describe("buildReport's navigation", () => {
     expect(out).not.toContain("server 50ms");
   });
 });
+
+describe("logSummary's waterfall chain", () => {
+  const withWaterfall = (waterfall: unknown): SpanReport => {
+    const s = spanWith();
+    return { ...s, network: { ...s.network, waterfall } } as unknown as SpanReport;
+  };
+  const path = [
+    { url: "http://x/", type: "Document", startOffsetMs: 10, durationMs: 1 },
+    { url: "http://x/api/a", type: "Fetch", startOffsetMs: 14, durationMs: 83, edge: "script", gapMs: 3, site: "load  /:2" },
+    { url: "http://x/api/b", type: "Fetch", startOffsetMs: 97, durationMs: 83, edge: "await", gapMs: 0, site: "load  /:2" },
+  ];
+
+  it("prints the critical path and the advice under the step", () => {
+    const out = printed([
+      withWaterfall({
+        criticalMs: 170,
+        depth: 3,
+        path,
+        advice: [{ kind: "parallelize", urls: ["http://x/api/a", "http://x/api/b"], site: "load  /:2", estimatedMs: 83 }],
+      }),
+    ]);
+    expect(out).toContain("      ↳ chain  depth=3  critical=170ms");
+    expect(out).toContain("          -       /  10→11ms");
+    expect(out).toContain("          await   /api/b  97→180ms  load  /:2");
+    expect(out).toContain("        ⇢ parallelize  −83ms (est.)  2 reqs  load  /:2");
+  });
+
+  it("prints no chain when there is nothing to propose", () => {
+    expect(printed([withWaterfall({ criticalMs: 170, depth: 3, path, advice: [] })])).not.toContain("↳ chain");
+  });
+});
